@@ -18,7 +18,6 @@ const MAX_FILES = 3;
 export function LoginGate() {
   return (
     <div className="login-gate">
-      <Stamp show text="Members only" color="#b4442f" />
       <h3>Log in to pin a need</h3>
       <p>Every request on the board comes from a verified account and carries a photo or short video,
         so coordinators can trust it and nothing is wasted on fake requests.</p>
@@ -26,7 +25,7 @@ export function LoginGate() {
         <Link className="btn btn-ink" to="/login">Log in</Link>
         <Link className="btn btn-line" to="/signup">Make an account</Link>
       </div>
-      <p className="fine">Takes a minute: email, password, and the code we email you.</p>
+      <p className="fine">Takes a minute: a username, your email, a password, and the code we email you.</p>
     </div>
   );
 }
