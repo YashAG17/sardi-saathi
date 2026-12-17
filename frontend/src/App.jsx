@@ -3,9 +3,10 @@ import { useEffect } from 'react';
 import { ClickSpark, Snowfall } from './components/Craft';
 import ReportForm from './components/ReportForm';
 import { Navbar, RequireRole } from './components/UI';
-import { config, isConfigured } from './lib/config';
+import { isConfigured } from './lib/config';
 import { SessionProvider } from './lib/session';
 import { ToastProvider } from './lib/toast';
+import About from './pages/About';
 import Account from './pages/Account';
 import Admin from './pages/Admin';
 import { Forgot, Login, Signup, Verify } from './pages/Auth';
@@ -40,11 +41,11 @@ export default function App() {
           <ClickSpark />
           <ScrollTop />
           {!isConfigured && <div className="config-warn">Setup needed: fill in apiUrl, userPoolId and userPoolClientId in config.js</div>}
-          {config.mode === 'local' && <div className="mode-tag">laptop demo · fake AWS</div>}
           <Navbar />
           <main className="routes">
             <Routes>
               <Route path="/" element={<Landing />} />
+              <Route path="/about" element={<About />} />
               <Route path="/report" element={<ReportPage />} />
               <Route path="/login" element={<Login />} />
               <Route path="/signup" element={<Signup />} />
@@ -60,7 +61,7 @@ export default function App() {
           <footer className="foot wrap">
             <span className="hand">Sardi Saathi · made in Jaipur for Winter Hacks 2026</span>
             <span>We never ask for names or faces. Proof photos are seen only by coordinators and deleted after 30 days.</span>
-            <span>Runs on AWS · interaction ideas from React Bits</span>
+            <span><Link to="/about">About &amp; how it's built</Link> · interaction ideas from React Bits</span>
           </footer>
         </SessionProvider>
       </ToastProvider>

@@ -134,19 +134,6 @@ export default function Landing() {
         </div>
       </section>
 
-      <section className="wrap section">
-        <Reveal>
-          <div className="packing-slip">
-            <div><h3>Packed with</h3><p className="muted">All serverless on AWS. It costs nothing while nobody is using it.</p></div>
-            <ul>
-              {[['AWS Amplify', 'hosts this site'], ['Amazon Cognito', 'logins for all three desks'], ['API Gateway', 'checks every login'],
-                ['AWS Lambda ×4', 'one per desk'], ['Amazon DynamoDB', 'shelves, requests, deliveries'], ['Amazon Bedrock', 'reads Hinglish']].map(([a, b]) => (
-                <li key={a}><b>{a}</b><span>{b}</span></li>
-              ))}
-            </ul>
-          </div>
-        </Reveal>
-      </section>
     </>
   );
 }

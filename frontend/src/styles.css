@@ -483,3 +483,7 @@ input:focus, textarea:focus, select:focus { outline: 3px solid var(--marigold); 
 [data-theme="dark"] .at-input { background: var(--paper-2); }
 [data-theme="dark"] .role-opt.on, [data-theme="dark"] .role-opt.on small { color: #0b1729; }
 [data-theme="dark"] .empty { background: rgba(19, 44, 74, .6); }
+
+/* About page */
+.about-note { margin-bottom: 28px; max-width: 760px; }
+.about-note p { margin: 0 0 10px; line-height: 1.6; }

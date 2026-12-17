@@ -23,6 +23,7 @@ export function Navbar() {
           </button>
           <NavLink to="/" end>Home</NavLink>
           <NavLink to="/report">Report</NavLink>
+          <NavLink to="/about">About</NavLink>
           {me && <NavLink to={portalPath(me)}>{me.role === 'admin' ? 'Admin' : me.role === 'volunteer' ? 'Volunteer' : 'My reports'}</NavLink>}
           {me && <NavLink to="/account">Account</NavLink>}
           {me
