@@ -34,14 +34,27 @@ bundle or meal gets promised to two families.
 
 | Portal | Who | Can do |
 |---|---|---|
-| **Public** | anyone, no login | Quick anonymous report, live impact numbers |
-| **Citizen** | signed-in reporters | Report, track each report (Reported → Matched → On the way → Delivered), cancel |
+| **Public** | anyone, no login | Live impact numbers only. Reporting and donating need an account |
+| **Citizen** | signed-in reporters | Report with photo/video proof, track each report (Reported → Matched → On the way → Delivered), cancel |
 | **Volunteer** | verified shelters / volunteers | Keep a shelf of stock per category (+/−, pause), see and complete assigned deliveries |
-| **Admin** | coordinators (Cognito group `admin`) | Approve matches, re-match, fix a wrong category, verify or reject volunteers, see all data |
+| **Admin** | coordinators (Cognito group `admin`) | Check proof (genuine / fake), approve matches, re-match, fix a wrong category, verify or reject volunteers, see all data |
 
 New volunteer accounts stay **pending until a coordinator verifies them**, so nobody can pose as a
-shelter. Reporting does not require an account on purpose: at 11 PM next to someone shivering,
-a sign-up form loses the report.
+shelter. Reporting a need also needs a verified account, and every report carries **at least one
+photo or short video as proof**. A coordinator looks at it and marks it genuine (then it can be
+approved) or fake (the report is closed). This keeps fake requests off the board.
+
+### Proof photos and videos (Amazon S3)
+
+- The browser asks the citizen Lambda for an upload ticket: a **presigned POST** that is valid for
+  5 minutes, only for that user's folder, only for the declared type (JPG, PNG, WebP, MP4, WebM, MOV)
+  and size (photos 8 MB, videos 25 MB). The file goes **straight from the phone to S3**, not through Lambda.
+- The report only accepts keys in the reporter's own folder that really exist in S3.
+- The bucket is private (all public access blocked, encrypted, HTTPS only). Coordinators get
+  **10-minute links** to look; each look is logged in CloudWatch. Files are **deleted after 30 days**.
+- Approving is impossible until the proof is marked genuine: the check is part of the same
+  DynamoDB transaction that takes the stock.
+- Reporters are asked to show the place and what is needed, not faces.
 
 ## Architecture
 
@@ -49,10 +62,11 @@ a sign-up form loses the report.
  React site (AWS Amplify Hosting)
    -> Amazon Cognito (sign-up, email verification, sign-in, groups)
    -> Amazon API Gateway HTTP API  (JWT authorizer checks the Cognito token, rate limiting)
-        -> Lambda sardi-public     -> Cases, Resources (read) , Bedrock
-        -> Lambda sardi-citizen    -> Users, Cases, Bedrock
+        -> Lambda sardi-public     -> Cases, Resources (read only)
+        -> Lambda sardi-citizen    -> Users, Cases, Bedrock, S3 upload tickets
         -> Lambda sardi-volunteer  -> Resources, Deliveries, Cases
-        -> Lambda sardi-admin      -> all four tables
+        -> Lambda sardi-admin      -> all four tables, S3 proof (read links)
+   -> Amazon S3 (private proof bucket): browser uploads photos/videos with presigned POST
    -> Amazon DynamoDB: Users, Cases (GSI by reporter), Resources (GSI by owner), Deliveries (GSI by volunteer)
    -> Amazon Bedrock (Nova Lite): free text -> {people, need, area, pin}
 ```
@@ -71,7 +85,7 @@ category with one click, which re-runs the match.
 ### The hard part: never promising the same thing twice
 
 Approving a case is **one DynamoDB transaction with three conditional writes**: the case moves
-`matched → approved` only if it is still matched, the shelter's stock drops only if enough remain,
+`matched → approved` only if it is still matched and its proof was marked genuine, the shelter's stock drops only if enough remain,
 and the delivery is created only once. All three happen or none do. Two coordinators clicking at
 the same moment get one success and one clear "Not enough meals left" message. A test fires
 six approvals in parallel against stock for three and checks stock never goes below zero.
@@ -112,7 +126,7 @@ backend/
   sardi/core.py          shared: tables, auth (roles from Cognito + Users table), routing, errors
   sardi/parser.py        Bedrock parsing + keyword fallback
   sardi/cases.py         create a case, find matching stock
-  public_api.py          Lambda: anonymous report, stats
+  public_api.py          Lambda: public stats
   citizen_api.py         Lambda: /me profile, my reports
   volunteer_api.py       Lambda: my stock, my deliveries
   admin_api.py           Lambda: approve (transaction), re-match, verify volunteers

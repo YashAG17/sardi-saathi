@@ -22,7 +22,7 @@ function ScrollTop() {
 function ReportPage() {
   return (
     <div className="wrap page narrow">
-      <p className="hand page-hand">no login needed</p>
+      <p className="hand page-hand">with proof, from a verified account</p>
       <h1>Pin a need</h1>
       <div className="paper"><ReportForm /></div>
     </div>
@@ -59,7 +59,7 @@ export default function App() {
           </main>
           <footer className="foot wrap">
             <span className="hand">Sardi Saathi · made in Jaipur for Winter Hacks 2026</span>
-            <span>We never store names, photos or exact locations of people in need.</span>
+            <span>We never ask for names or faces. Proof photos are seen only by coordinators and deleted after 30 days.</span>
             <span>Runs on AWS · interaction ideas from React Bits</span>
           </footer>
         </SessionProvider>

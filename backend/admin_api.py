@@ -1,4 +1,4 @@
-"""ADMIN portal Lambda: overview, approve matches (atomic), re-match, approve volunteers.
+"""ADMIN portal Lambda: overview, check proof, approve matches (atomic), re-match, approve volunteers.
 
 Admins are people in the Cognito group "admin" (added with scripts/make_admin.sh).
 """
@@ -6,6 +6,7 @@ from botocore.exceptions import ClientError
 
 from sardi.cases import find_stock
 from sardi.categories import CATEGORIES, label, unit
+from sardi.proof import view_links
 from sardi.core import (ApiError, cancellation_codes, integer, newest_first, now, require_role,
                         router, scan_all, table)
 
@@ -26,6 +27,8 @@ def overview(event, body, params):
         "volunteers_active": sum(1 for u in users if u.get("role") == "volunteer" and u.get("status") == "active"),
         "volunteers_pending": sum(1 for u in users if u.get("role") == "volunteer" and u.get("status") == "pending"),
         "citizens": sum(1 for u in users if u.get("role") == "citizen"),
+        "proof_to_check": sum(1 for c in cases if c.get("proof_status") == "pending"
+                              and c["status"] in ("unmatched", "matched")),
     }
 
 
@@ -64,6 +67,8 @@ def approve_case(event, body, params):
         raise ApiError(409, "This case was already approved by someone else")
     if case["status"] != "matched":
         raise ApiError(409, "This case has no matched stock yet. Try Re-match.")
+    if case.get("proof_status") != "verified":
+        raise ApiError(409, "Look at the proof and mark it genuine before sending anything")
     n, t = int(case["quantity"]), now()
     delivery = {"delivery_id": "d-" + case["case_id"], "case_id": case["case_id"],
                 "volunteer_id": case["volunteer_id"], "resource_id": case["resource_id"],
@@ -74,9 +79,10 @@ def approve_case(event, body, params):
         table("cases").meta.client.transact_write_items(TransactItems=[
             {"Update": {"TableName": table("cases").name, "Key": {"case_id": case["case_id"]},
                         "UpdateExpression": "SET #s = :ok, history = list_append(history, :h)",
-                        "ConditionExpression": "#s = :matched",
+                        "ConditionExpression": "#s = :matched AND proof_status = :verified",
                         "ExpressionAttributeNames": {"#s": "status"},
                         "ExpressionAttributeValues": {":ok": "approved", ":matched": "matched",
+                                                      ":verified": "verified",
                                                       ":h": [{"status": "approved", "at": t}]}}},
             {"Update": {"TableName": table("resources").name, "Key": {"resource_id": case["resource_id"]},
                         "UpdateExpression": "SET quantity = quantity - :n, updated = :t",
@@ -95,6 +101,45 @@ def approve_case(event, body, params):
                            % (unit(case["need"]), case.get("resource_name", "this stock point")))
         raise ApiError(409, "This case was already approved by someone else")
     return 200, {"status": "approved", "delivery_id": delivery["delivery_id"], "quantity_used": n}
+
+
+def get_proof(event, body, params):
+    """Short-lived (10 min) links so a coordinator can look at the photos / videos."""
+    admin = require_role(event, "admin")
+    case = table("cases").get_item(Key={"case_id": params.get("id", "")}).get("Item")
+    if not case:
+        raise ApiError(404, "No such case")
+    print("proof viewed", case["case_id"], "by", admin["user_id"])  # audit trail in CloudWatch
+    return 200, {"proof_status": case.get("proof_status", "pending"), "files": view_links(case.get("proof"))}
+
+
+def verify_proof(event, body, params):
+    """Genuine: the case may now be approved. Not genuine: the case is closed as rejected."""
+    admin = require_role(event, "admin")
+    genuine = body.get("genuine")
+    if not isinstance(genuine, bool):
+        raise ApiError(400, "Say whether the proof looks genuine")
+    note = str(body.get("note") or "").strip()[:200]
+    t = now()
+    if genuine:
+        expr = "SET proof_status = :p, proof_checked_by = :a, proof_checked_at = :t"
+        values = {":p": "verified", ":a": admin["user_id"], ":t": t}
+    else:
+        expr = ("SET proof_status = :p, #s = :r, proof_checked_by = :a, proof_checked_at = :t, "
+                "proof_note = :n, history = list_append(history, :h) REMOVE resource_id, resource_name, volunteer_id")
+        values = {":p": "rejected", ":r": "rejected", ":a": admin["user_id"], ":t": t, ":n": note,
+                  ":h": [{"status": "rejected", "at": t}]}
+    values.update({":u": "unmatched", ":m": "matched", ":pending": "pending"})
+    try:
+        table("cases").update_item(
+            Key={"case_id": params.get("id", "")}, UpdateExpression=expr,
+            ConditionExpression="#s IN (:u, :m) AND proof_status = :pending",
+            ExpressionAttributeNames={"#s": "status"}, ExpressionAttributeValues=values)
+    except ClientError as e:
+        if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise ApiError(409, "This proof was already checked, or the case is closed")
+        raise
+    return 200, {"proof_status": "verified" if genuine else "rejected"}
 
 
 def rematch(event, body, params):
@@ -177,6 +222,8 @@ lambda_handler = router({
     "POST /admin/cases/{id}/approve": approve_case,
     "POST /admin/cases/{id}/rematch": rematch,
     "POST /admin/cases/{id}/category": set_category,
+    "GET /admin/cases/{id}/proof": get_proof,
+    "POST /admin/cases/{id}/verify": verify_proof,
     "POST /admin/volunteers/{id}/approve": decide_volunteer(True),
     "POST /admin/volunteers/{id}/reject": decide_volunteer(False),
 })

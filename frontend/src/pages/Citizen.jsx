@@ -30,7 +30,7 @@ export default function Citizen() {
         {me.role === 'volunteer' && me.status === 'pending' && <div className="notice">Your volunteer application is waiting for a coordinator.</div>}
       </header>
       <div className="split">
-        <div className="paper"><h2>Report a need</h2><ReportForm signedIn onDone={load} /></div>
+        <div className="paper"><h2>Report a need</h2><ReportForm onDone={load} /></div>
         <section>
           <h2>My reports</h2>
           {reports == null ? <Loading /> : reports.length === 0
@@ -41,6 +41,8 @@ export default function Citizen() {
                 <p className="hand big-hand">“{r.text}”</p>
                 <p className="meta">{qtyText(r.quantity || r.people, r.need)} · {r.area || 'area not given'} · {r.pin || 'no PIN'} · {ago(r.created)}</p>
                 {r.resource_name && <p className="meta">Coming from <b>{r.resource_name}</b></p>}
+                {r.proof_status && <p className={'proof-chip static ' + r.proof_status}>📎 {r.proof_count || 0} proof · {
+                  { pending: 'waiting for a coordinator to check', verified: 'checked, looks genuine', rejected: 'could not be confirmed' }[r.proof_status]}</p>}
                 <RouteLine history={r.history} status={r.status} />
                 {['unmatched', 'matched'].includes(r.status) && <button className="linklike small" onClick={() => cancel(r.case_id)}>Take it off the board</button>}
               </PinnedNote>

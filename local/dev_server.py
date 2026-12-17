@@ -14,8 +14,10 @@ import os
 import re
 import sys
 import uuid
+from email.parser import BytesParser
+from email.policy import HTTP
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "backend"))
@@ -24,16 +26,21 @@ os.environ.setdefault("AWS_DEFAULT_REGION", "ap-southeast-2")
 os.environ.setdefault("AWS_ACCESS_KEY_ID", "testing")
 os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "testing")
 os.environ["MODEL_ID"] = ""  # local mode: free keyword parser
+os.environ["PROOF_BUCKET"] = "sardi-proof-local"
+os.environ["LOCAL_UPLOADS"] = "1"  # proof uploads go to this server, which stores them in fake S3
 
+import boto3  # noqa: E402
 from moto import mock_aws  # noqa: E402
 
 import admin_api  # noqa: E402
 import citizen_api  # noqa: E402
 import public_api  # noqa: E402
 import volunteer_api  # noqa: E402
-from fake_aws import create_tables  # noqa: E402
+from fake_aws import create_proof_bucket, create_tables  # noqa: E402
 
 DIST = os.path.join(ROOT, "frontend", "dist")
+DEMO_PROOF = os.path.join(ROOT, "local", "demo_proof")
+MAX_UPLOAD = 25 * 1024 * 1024
 PASSWORD = "demo1234"
 # email -> claims; stands in for Amazon Cognito
 ACCOUNTS = {
@@ -78,8 +85,42 @@ def call(method, path, body=None, claims=None):
     return 404, {"error": "Not found"}
 
 
+def placeholder_png(w=320, h=210):
+    """A plain night-sky picture, used if the demo photos in local/demo_proof are missing."""
+    import struct
+    import zlib
+    rows = b"".join(b"\x00" + bytes((20 + y // 8, 28 + y // 7, 60 + y // 5) if y < h * 2 // 3 else (70, 70, 75)) * w
+                    for y in range(h))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def put_demo_proof(claims, filename):
+    """Seed helper: what the browser does, with one of the demo photos in local/demo_proof."""
+    path = os.path.join(DEMO_PROOF, filename)
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            data, ctype = f.read(), "image/jpeg"
+    else:
+        data, ctype = placeholder_png(), "image/png"
+    _, ticket = call("POST", "/citizen/proof-upload", json.dumps({"content_type": ctype, "size": len(data)}), claims)
+    boto3.client("s3").put_object(Bucket=os.environ["PROOF_BUCKET"], Key=ticket["key"], Body=data, ContentType=ctype)
+    return ticket["key"]
+
+
+def demo_report(claims, photo, verified=False, **body):
+    body["proof"] = [put_demo_proof(claims, photo)]
+    _, case = call("POST", "/citizen/reports", json.dumps(body), claims)
+    if verified:
+        call("POST", "/admin/cases/%s/verify" % case["case_id"], json.dumps({"genuine": True}), ACCOUNTS["admin@demo.in"])
+    return case
+
+
 def seed():
-    """Demo data: an approved volunteer with 4 stock points, and a few reports."""
+    """Demo data: an approved volunteer with stock in every category, and reports with proof photos."""
     vol = ACCOUNTS["volunteer@demo.in"]
     call("GET", "/me", claims=ACCOUNTS["admin@demo.in"])
     call("PUT", "/me", json.dumps({"display_name": "Asha", "role": "volunteer", "org": "Jaipur Warmth Network",
@@ -98,10 +139,14 @@ def seed():
                                                          "quantity": n, "type": kind}), vol)
     cit = ACCOUNTS["citizen@demo.in"]
     call("PUT", "/me", json.dumps({"display_name": "Rohan", "area": "Mansarovar", "pin": "302020"}), cit)
-    call("POST", "/citizen/reports", json.dumps({"text": "5 bachche thand me bahar so rahe hain, Mansarovar", "pin": "302020"}), cit)
-    call("POST", "/public/reports", json.dumps({"text": "ek budhe baba ko garam kapde chahiye, Vaishali Nagar", "pin": "302021"}))
-    call("POST", "/public/reports", json.dumps({"text": "station ke bahar 6 log bhookhe hain", "pin": "302017", "category": "food"}))
-    call("POST", "/public/reports", json.dumps({"text": "ek aunty ko tez bukhar hai, dawai chahiye", "pin": "302021"}))
+    demo_report(cit, "flyover.jpg", verified=True, text="5 bachche thand me bahar so rahe hain, Mansarovar", pin="302020")
+    meera = {"sub": "demo-meera", "email": "meera@demo.in"}
+    ACCOUNTS["meera@demo.in"] = meera
+    PASSWORDS["meera@demo.in"] = PASSWORD
+    call("PUT", "/me", json.dumps({"display_name": "Meera", "area": "Malviya Nagar", "pin": "302017"}), meera)
+    demo_report(meera, "station.jpg", text="station ke bahar 6 log bhookhe hain", pin="302017", category="food")
+    demo_report(meera, "medicine.jpg", text="ek aunty ko tez bukhar hai, dawai chahiye", pin="302021")
+    demo_report(cit, "flyover.jpg", text="ek budhe baba ko garam kapde chahiye, Vaishali Nagar", pin="302021")
     # a second volunteer waiting for approval
     pending = {"sub": "demo-pending", "email": "ravi@demo.in"}
     ACCOUNTS["ravi@demo.in"] = pending
@@ -130,8 +175,46 @@ class Handler(SimpleHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         return self.rfile.read(n).decode() if n else None
 
+    def upload(self):
+        """Stands in for the S3 presigned POST: multipart form with key, Content-Type and file."""
+        claims = claims_from(self.headers.get("Authorization"))
+        n = int(self.headers.get("Content-Length") or 0)
+        if not claims:
+            return self.send_json(401, {"error": "Please log in"})
+        if n > MAX_UPLOAD + 10000:
+            return self.send_json(400, {"error": "That file is too big"})
+        head = ("Content-Type: %s\r\n\r\n" % self.headers.get("Content-Type", "")).encode()
+        msg = BytesParser(policy=HTTP).parsebytes(head + self.rfile.read(n))
+        parts = {p.get_param("name", header="content-disposition"): p for p in msg.iter_parts()}
+        key = parts["key"].get_content().strip() if "key" in parts else ""
+        ctype = parts["Content-Type"].get_content().strip() if "Content-Type" in parts else ""
+        data = parts["file"].get_payload(decode=True) if "file" in parts else b""
+        if not key.startswith("proofs/%s/" % claims["sub"]) or not data:
+            return self.send_json(403, {"error": "Upload refused"})
+        boto3.client("s3").put_object(Bucket=os.environ["PROOF_BUCKET"], Key=key, Body=data, ContentType=ctype)
+        self.send_response(204)
+        self.end_headers()
+
+    def proof(self):
+        """Local only: shows a proof file. On AWS, coordinators get 10-minute presigned S3 links."""
+        key = parse_qs(urlparse(self.path).query).get("key", [""])[0]
+        try:
+            obj = boto3.client("s3").get_object(Bucket=os.environ["PROOF_BUCKET"], Key=key)
+        except Exception:
+            return self.send_error(404)
+        raw = obj["Body"].read()
+        self.send_response(200)
+        self.send_header("Content-Type", obj.get("ContentType", "application/octet-stream"))
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
     def api(self, method):
         path = urlparse(self.path).path[len("/api"):]
+        if path == "/dev/upload" and method == "POST":
+            return self.upload()
+        if path == "/dev/proof" and method == "GET":
+            return self.proof()
         raw = self.body()
         if path in ("/dev/login", "/dev/signup") and method == "POST":
             data = json.loads(raw or "{}")
@@ -175,6 +258,7 @@ def main():
     port = int(os.environ.get("PORT", "8000"))
     with mock_aws():
         create_tables()
+        create_proof_bucket(os.environ["PROOF_BUCKET"])
         seed()
         print("Sardi Saathi running on http://localhost:%d  (fake AWS, demo data loaded)" % port)
         print("Demo logins (password demo1234): citizen@demo.in  volunteer@demo.in  admin@demo.in")

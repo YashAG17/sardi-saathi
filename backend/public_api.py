@@ -1,14 +1,10 @@
-"""PUBLIC portal Lambda (no login): quick anonymous report + live impact numbers for the home page.
+"""PUBLIC portal Lambda (no login): live impact numbers for the home page. Nothing else.
 
-A person who sees someone freezing at night should not have to create an account first.
+Reporting a need or offering stock needs an account (citizen / volunteer portals), so every
+request can be traced to a verified email and checked against its photo or video proof.
 """
-from sardi.cases import new_case, public_view
 from sardi.categories import CATEGORIES
 from sardi.core import router, scan_all, table
-
-
-def report(event, body, params):
-    return 201, public_view(new_case(body, reporter_id="anonymous"))
 
 
 def stats(event, body, params):
@@ -31,6 +27,5 @@ def stats(event, body, params):
 
 
 lambda_handler = router({
-    "POST /public/reports": report,
     "GET /public/stats": stats,
 })

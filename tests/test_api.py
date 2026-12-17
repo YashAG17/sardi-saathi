@@ -17,7 +17,8 @@ import citizen_api  # noqa: E402
 import public_api  # noqa: E402
 import volunteer_api  # noqa: E402
 from fake_aws import create_tables  # noqa: E402
-from sardi import core, parser  # noqa: E402
+import boto3  # noqa: E402
+from sardi import core, parser, proof  # noqa: E402
 
 HANDLERS = {"/public": public_api, "/me": citizen_api, "/citizen": citizen_api,
             "/volunteer": volunteer_api, "/admin": admin_api}
@@ -29,10 +30,15 @@ def aws(monkeypatch):
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
     monkeypatch.setenv("MODEL_ID", "")
+    monkeypatch.setenv("PROOF_BUCKET", "sardi-proof-test")
+    monkeypatch.delenv("LOCAL_UPLOADS", raising=False)
     with mock_aws():
         core._ddb = None
         parser._bedrock = None
+        proof._s3 = None
         create_tables()
+        boto3.client("s3").create_bucket(Bucket="sardi-proof-test",
+                                         CreateBucketConfiguration={"LocationConstraint": "ap-southeast-2"})
         yield
 
 
@@ -73,10 +79,28 @@ def add_stock(vol, quantity=20, pin="302017", name="Demo Shelter A", category="b
     return item
 
 
-def report(text="teen log hain, kambal chahiye, Malviya Nagar", pin="302017", user=None):
-    if user:
-        return call("POST", "/citizen/reports", {"text": text, "pin": pin}, user)
-    return call("POST", "/public/reports", {"text": text, "pin": pin})
+def upload_proof(user=CITIZEN, content_type="image/jpeg"):
+    """What the browser does: ask for a ticket, then upload straight to S3."""
+    code, ticket = call("POST", "/citizen/proof-upload", {"content_type": content_type, "size": 2048}, user)
+    assert code == 200, ticket
+    assert ticket["fields"]["Content-Type"] == content_type and ticket["key"].startswith("proofs/" + user["sub"])
+    boto3.client("s3").put_object(Bucket="sardi-proof-test", Key=ticket["key"], Body=b"photo", ContentType=content_type)
+    return ticket["key"]
+
+
+def submit(body, user=CITIZEN, verify=True):
+    """Signed-in report with one proof photo; by default a coordinator marks the proof genuine."""
+    body = dict(body)
+    if "proof" not in body:
+        body["proof"] = [upload_proof(user)]
+    code, case = call("POST", "/citizen/reports", body, user)
+    if code == 201 and verify:
+        assert call("POST", "/admin/cases/{id}/verify", {"genuine": True}, ADMIN, id=case["case_id"])[0] == 200
+    return code, case
+
+
+def report(text="teen log hain, kambal chahiye, Malviya Nagar", pin="302017", user=CITIZEN, verify=True):
+    return submit({"text": text, "pin": pin}, user, verify)
 
 
 def stock_of(resource_id):
@@ -217,10 +241,11 @@ def test_public_stats_and_validation():
     report()
     code, st = call("GET", "/public/stats")
     assert code == 200 and st["items_available"] == 20 and st["stock_by_category"]["blankets"] == 20 and st["open_cases"] == 1
-    assert call("POST", "/public/reports", {"text": ""})[0] == 400
-    assert call("POST", "/public/reports", {"text": "kambal", "pin": "12"})[0] == 400
+    assert submit({"text": ""})[0] == 400
+    assert submit({"text": "kambal", "pin": "12"})[0] == 400
     assert call("PUT", "/me", {"display_name": ""}, CITIZEN)[0] == 400
-    r = public_api.lambda_handler({"routeKey": "POST /public/reports", "body": "{bad"}, None)
+    r = citizen_api.lambda_handler({"routeKey": "POST /citizen/reports", "body": "{bad",
+                                    "requestContext": {"authorizer": {"jwt": {"claims": CITIZEN}}}}, None)
     assert r["statusCode"] == 400
 
 
@@ -234,7 +259,7 @@ def test_bedrock_result_is_used_and_failures_fall_back(monkeypatch):
 
     monkeypatch.setattr(parser, "bedrock", lambda: FakeBedrock())
     add_stock(make_volunteer(), 8, pin="302020", name="Demo Shelter B")
-    _, c = call("POST", "/public/reports", {"text": "char log, kambal, Mansarovar"})
+    _, c = submit({"text": "char log, kambal, Mansarovar"})
     assert c["parsed_by"] == "bedrock" and c["people"] == 4 and c["status"] == "matched"
 
     class Broken:
@@ -242,7 +267,7 @@ def test_bedrock_result_is_used_and_failures_fall_back(monkeypatch):
             raise RuntimeError("AccessDenied")
 
     monkeypatch.setattr(parser, "bedrock", lambda: Broken())
-    code, c = call("POST", "/public/reports", {"text": "teen log, kambal chahiye", "pin": "302020"})
+    code, c = submit({"text": "teen log, kambal chahiye", "pin": "302020"})
     assert code == 201 and c["parsed_by"] == "keywords" and c["status"] == "matched"
 
 
@@ -267,7 +292,7 @@ def test_matching_is_per_category():
     vol = make_volunteer()
     add_stock(vol, 50, category="blankets")
     food = add_stock(vol, 10, name="Demo Kitchen", category="food")
-    code, c = call("POST", "/public/reports", {"text": "4 log bhookhe hain", "pin": "302017"})
+    code, c = submit({"text": "4 log bhookhe hain", "pin": "302017"})
     assert c["need"] == "food" and c["quantity"] == 4 and c["resource_name"] == "Demo Kitchen"
     assert call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=c["case_id"])[0] == 200
     assert stock_of(food["resource_id"]) == 6
@@ -277,10 +302,10 @@ def test_matching_is_per_category():
 
 def test_reporter_choice_overrides_ai_and_people_field():
     add_stock(make_volunteer(), 5, category="medicine", name="Demo Clinic")
-    code, c = call("POST", "/public/reports", {"text": "aunty bimar hai", "pin": "302017",
-                                               "category": "medicine", "people": 2})
+    code, c = submit({"text": "aunty bimar hai", "pin": "302017",
+                           "category": "medicine", "people": 2})
     assert code == 201 and c["need"] == "medicine" and c["quantity"] == 2 and c["status"] == "matched"
-    assert call("POST", "/public/reports", {"text": "x", "category": "gold"})[0] == 400
+    assert submit({"text": "x", "category": "gold"})[0] == 400
 
 
 def test_admin_can_fix_category_and_it_rematches():
@@ -295,3 +320,54 @@ def test_stock_needs_a_valid_category():
     vol = make_volunteer()
     code, _ = call("POST", "/volunteer/resources", {"name": "X", "pin": "302017", "quantity": 3}, vol)
     assert code == 400
+
+
+# ----------------------------------------------------------------- login only + proof
+
+def test_reporting_needs_login():
+    assert call("POST", "/public/reports", {"text": "kambal chahiye", "pin": "302017"})[0] == 404  # route removed
+    assert call("POST", "/citizen/reports", {"text": "kambal chahiye", "pin": "302017"})[0] == 401
+    assert call("POST", "/citizen/proof-upload", {"content_type": "image/jpeg", "size": 10})[0] == 401
+
+
+def test_report_needs_own_uploaded_proof():
+    no_proof = call("POST", "/citizen/reports", {"text": "kambal chahiye", "pin": "302017"}, CITIZEN)
+    assert no_proof[0] == 400 and "proof" in no_proof[1]["error"]
+    someone_else = upload_proof(who("citizen-2"))
+    assert submit({"text": "kambal chahiye", "pin": "302017", "proof": [someone_else]})[0] == 400
+    never_uploaded = "proofs/citizen-1/not-there.jpg"
+    assert submit({"text": "kambal chahiye", "pin": "302017", "proof": [never_uploaded]})[0] == 400
+    assert submit({"text": "x", "pin": "302017", "proof": [upload_proof() for _ in range(4)]})[0] == 400
+    code, c = submit({"text": "kambal chahiye", "pin": "302017", "proof": [upload_proof(), upload_proof(content_type="video/mp4")]},
+                     verify=False)
+    assert code == 201 and c["proof_status"] == "pending" and c["proof_count"] == 2
+
+
+def test_upload_ticket_checks_type_and_size():
+    assert call("POST", "/citizen/proof-upload", {"content_type": "application/pdf", "size": 10}, CITIZEN)[0] == 400
+    assert call("POST", "/citizen/proof-upload", {"content_type": "image/png", "size": 9 * 1024 * 1024}, CITIZEN)[0] == 400
+    code, t = call("POST", "/citizen/proof-upload", {"content_type": "video/mp4", "size": 20 * 1024 * 1024}, CITIZEN)
+    assert code == 200 and t["url"].startswith("https://") and "policy" in t["fields"]
+
+
+def test_approve_waits_for_genuine_proof_and_fake_is_rejected():
+    add_stock(make_volunteer(), 20)
+    _, c = report(verify=False)
+    assert c["status"] == "matched"
+    code, body = call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=c["case_id"])
+    assert code == 409 and "proof" in body["error"]
+    assert call("GET", "/admin/cases/{id}/proof", user=CITIZEN, id=c["case_id"])[0] == 403
+    code, p = call("GET", "/admin/cases/{id}/proof", user=ADMIN, id=c["case_id"])
+    assert code == 200 and p["files"][0]["kind"] == "image" and p["files"][0]["url"].startswith("https://")
+    assert call("POST", "/admin/cases/{id}/verify", {"genuine": True}, ADMIN, id=c["case_id"])[0] == 200
+    assert call("POST", "/admin/cases/{id}/verify", {"genuine": False}, ADMIN, id=c["case_id"])[0] == 409
+    assert call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=c["case_id"])[0] == 200
+
+    _, fake = report(verify=False)
+    assert call("POST", "/admin/cases/{id}/verify", {"genuine": False, "note": "stock photo"}, ADMIN,
+                id=fake["case_id"])[0] == 200
+    _, mine = call("GET", "/citizen/reports", user=CITIZEN)
+    rejected = next(x for x in mine if x["case_id"] == fake["case_id"])
+    assert rejected["status"] == "rejected" and rejected["proof_status"] == "rejected"
+    assert call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=fake["case_id"])[0] == 409
+    assert stock_of(next(r["resource_id"] for r in call("GET", "/admin/resources", user=ADMIN)[1])) == 17

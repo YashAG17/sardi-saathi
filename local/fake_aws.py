@@ -1,4 +1,4 @@
-"""Creates the same 4 DynamoDB tables as template.yaml inside moto (fake AWS) for tests and local dev."""
+"""Creates the same 4 DynamoDB tables (and the proof bucket) as template.yaml inside moto, for local dev."""
 import boto3
 
 TABLES = {
@@ -27,3 +27,12 @@ def create_tables():
         if gsis:
             kwargs["GlobalSecondaryIndexes"] = gsis
         ddb.create_table(**kwargs)
+
+
+def create_proof_bucket(name):
+    s3 = boto3.client("s3")
+    region = s3.meta.region_name
+    if region == "us-east-1":
+        s3.create_bucket(Bucket=name)
+    else:
+        s3.create_bucket(Bucket=name, CreateBucketConfiguration={"LocationConstraint": region})

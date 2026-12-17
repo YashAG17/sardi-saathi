@@ -24,6 +24,7 @@ Globals:
         TABLE_RESOURCES: !Ref ResourcesTable
         TABLE_DELIVERIES: !Ref DeliveriesTable
         MODEL_ID: !Ref ModelId
+        PROOF_BUCKET: !Ref ProofBucket
 
 Resources:
   # ------------------------------------------------------------ sign-in (Amazon Cognito)
@@ -130,6 +131,42 @@ Resources:
               issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
               audience: [!Ref UserPoolClient]
 
+  # ------------------------------------------------------------ proof photos / videos
+  # Private bucket. The browser uploads straight to it with a short-lived presigned POST,
+  # only coordinators get (10-minute) links to look, and every file is deleted after 30 days.
+  ProofBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls: {Rules: [{ObjectOwnership: BucketOwnerEnforced}]}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]
+      LifecycleConfiguration:
+        Rules: [{Id: delete-proof-after-30-days, Status: Enabled, ExpirationInDays: 30}]
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins: ["*"]
+            AllowedMethods: [POST, GET]
+            AllowedHeaders: ["*"]
+            MaxAge: 3000
+
+  ProofBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ProofBucket
+      PolicyDocument:
+        Statement:
+          - Sid: HttpsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt ProofBucket.Arn, !Sub "${ProofBucket.Arn}/*"]
+            Condition: {Bool: {"aws:SecureTransport": "false"}}
+
   # ------------------------------------------------------------ the four portals
   PublicFunction:
     Type: AWS::Serverless::Function
@@ -137,16 +174,10 @@ Resources:
       FunctionName: sardi-public
       Handler: public_api.lambda_handler
       Policies:
-        - DynamoDBCrudPolicy: {TableName: !Ref CasesTable}
+        - DynamoDBReadPolicy: {TableName: !Ref CasesTable}
         - DynamoDBReadPolicy: {TableName: !Ref ResourcesTable}
-        - Statement:
-            - Effect: Allow
-              Action: [bedrock:InvokeModel]
-              Resource:
-                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/*
-                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*
       Events:
-        Report: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /public/reports, Method: POST, Auth: {Authorizer: NONE}}}
+        # Reporting needs a login now (citizen portal). Only the live numbers stay public.
         Stats: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /public/stats, Method: GET, Auth: {Authorizer: NONE}}}
 
   CitizenFunction:
@@ -160,6 +191,9 @@ Resources:
         - DynamoDBReadPolicy: {TableName: !Ref ResourcesTable}
         - Statement:
             - Effect: Allow
+              Action: [s3:PutObject, s3:GetObject]
+              Resource: !Sub ${ProofBucket.Arn}/proofs/*
+            - Effect: Allow
               Action: [bedrock:InvokeModel]
               Resource:
                 - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/*
@@ -170,6 +204,7 @@ Resources:
         Report: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /citizen/reports, Method: POST}}
         MyReports: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /citizen/reports, Method: GET}}
         Cancel: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/citizen/reports/{id}/cancel", Method: POST}}
+        ProofUpload: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /citizen/proof-upload, Method: POST}}
 
   VolunteerFunction:
     Type: AWS::Serverless::Function
@@ -198,6 +233,10 @@ Resources:
         - DynamoDBCrudPolicy: {TableName: !Ref CasesTable}
         - DynamoDBCrudPolicy: {TableName: !Ref ResourcesTable}
         - DynamoDBCrudPolicy: {TableName: !Ref DeliveriesTable}
+        - Statement:
+            - Effect: Allow
+              Action: [s3:GetObject]
+              Resource: !Sub ${ProofBucket.Arn}/proofs/*
       Events:
         Overview: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /admin/overview, Method: GET}}
         Cases: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /admin/cases, Method: GET}}
@@ -206,6 +245,8 @@ Resources:
         Volunteers: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /admin/volunteers, Method: GET}}
         Approve: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/admin/cases/{id}/approve", Method: POST}}
         Rematch: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/admin/cases/{id}/rematch", Method: POST}}
+        Proof: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/admin/cases/{id}/proof", Method: GET}}
+        Verify: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/admin/cases/{id}/verify", Method: POST}}
         Category: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/admin/cases/{id}/category", Method: POST}}
         ApproveVol: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/admin/volunteers/{id}/approve", Method: POST}}
         RejectVol: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/admin/volunteers/{id}/reject", Method: POST}}

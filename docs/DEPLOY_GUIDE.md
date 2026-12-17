@@ -16,7 +16,7 @@ Open **http://localhost:8000**. Log in with a demo account (password `demo1234`)
 
 | Account | What you can try |
 |---|---|
-| `citizen@demo.in` | Report a need, follow its timeline, cancel it |
+| `citizen@demo.in` | Report a need with a photo/video, follow its timeline, cancel it |
 | `volunteer@demo.in` | Change stock on the shelf (food, blankets, medicine...), pause stock, mark deliveries delivered |
 | `admin@demo.in` | Approve matches, verify the waiting volunteer "Ravi", see everything |
 
@@ -67,7 +67,7 @@ sam deploy --guided
 | Confirm changes before deploy | `y` |
 | Allow SAM CLI IAM role creation | `y` |
 | Disable rollback | `n` |
-| "... has no authentication. Is this okay?" (asked for the public routes) | `y` |
+| "... has no authentication. Is this okay?" (asked for the public stats route) | `y` |
 | Save arguments to configuration file | `y` |
 
 Type `y` at "Deploy this changeset?". After 3 to 4 minutes you get **Outputs**. Then:
@@ -75,7 +75,8 @@ Type `y` at "Deploy this changeset?". After 3 to 4 minutes you get **Outputs**. 
 ```bash
 bash scripts/smoke_test.sh https://YOUR-ApiUrl-FROM-OUTPUTS
 ```
-Check for `"parsed_by": "bedrock"` and `Unauthorized` at the end. Both mean it works.
+Check you see numbers first and `Unauthorized` twice after. That means it works.
+(Bedrock is checked when you send your first real report from the website.)
 
 ### 4. Put the website online (10 min)
 ```bash
@@ -95,17 +96,20 @@ Open the `https://main.xxxx.amplifyapp.com` link.
    Add a second line, e.g. Blankets, 20, same PIN.
 
 ### 6. The demo story (for your video)
-1. Home page, logged out: report "station ke bahar 6 log bhookhe hain" + 302017 without picking a tag.
-   The receipt shows **Bedrock** chose Food, 6 meals, and the match. Then pick the Blankets tag and
-   report "teen log hain, Malviya Nagar" to show the reporter can choose the category too.
-2. Admin: the note is "Matched". Press the **Approve & send** stamp. Stock drops, a delivery is created.
-3. Volunteer: the delivery appears. **Mark delivered**.
-4. Citizen (signed in): the timeline shows Reported, Matched, On the way, Delivered.
-5. **No-oversell moment:** volunteer sets a shelf line to 5 blankets. Send two blanket reports of 3 people.
+1. Home page, logged out: scroll to "Pin a need". It says **Log in to pin a need**: no fake anonymous requests.
+2. Log in as the citizen. Report "station ke bahar 6 log bhookhe hain" + 302017 without picking a tag,
+   and add a photo (on a phone the button opens the camera). The receipt shows **Bedrock** chose Food,
+   6 meals, and the match. The photo went straight to a private **S3** bucket.
+3. Admin: the note says "Proof not checked" and the stamp is locked. Press **Check proof**, look at
+   the photo, press **Looks genuine**. Now press the **Approve & send** stamp. Stock drops, a delivery is created.
+4. Volunteer: the delivery appears. **Mark delivered**.
+5. Citizen: the timeline shows Reported, Matched, On the way, Delivered.
+6. **No-oversell moment:** volunteer sets a shelf line to 5 blankets. Send two blanket reports of 3 people.
    Approve the first, approve the second: "Not enough blankets left". Stock stays at 2, never -1.
    Then **Look for stock again** finds other stock. Bonus: on a wrongly tagged note, use **Wrong kind?**
    to switch it (e.g. to Medicine) and watch it re-match. Explain: one DynamoDB transaction checks and updates together.
-6. Show Cognito users, DynamoDB tables and the 4 Lambdas in the console for 10 seconds.
+7. Bonus: mark one report **Looks fake**: it closes and the citizen sees why.
+8. Show Cognito users, DynamoDB tables, the S3 proof bucket and the 4 Lambdas in the console for 10 seconds.
 
 ### When something breaks
 | You see | Fix |
@@ -115,8 +119,10 @@ Open the `https://main.xxxx.amplifyapp.com` link.
 | Admin portal missing | Run `make_admin.sh`, then log out and back in |
 | Volunteer sees "waiting for admin approval" | Approve them in Admin > Volunteers |
 | "Server error" | CloudWatch > Log groups > `/aws/lambda/sardi-…` > newest stream |
+| Photo upload fails on the live site | Re-run `package_frontend.sh` after every deploy; check the file is under 8 MB (videos 25 MB) |
 | `parsed_by: keywords` | Bedrock refused; the log line `bedrock parse failed` says why (usually model/region) |
 | `sam deploy` says a function name already exists | Delete old hand-made Lambdas named `sardi-*`, then deploy again |
 
 ### After the hackathon
+Empty the proof bucket first (S3 > the bucket named `sardi-saathi-proofbucket-…` > Empty), then
 `sam delete --stack-name sardi-saathi`, then delete the Amplify app.

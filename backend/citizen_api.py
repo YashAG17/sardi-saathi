@@ -5,6 +5,7 @@ Also hosts /me, which every signed-in user calls first to learn their role.
 from botocore.exceptions import ClientError
 
 from sardi.cases import new_case, public_view
+from sardi.proof import upload_ticket
 from sardi.core import (ApiError, current_user, newest_first, now, pin, query_all, require_role,
                         router, table, text)
 
@@ -55,6 +56,12 @@ def report(event, body, params):
     return 201, public_view(new_case(body, reporter_id=user["user_id"]))
 
 
+def proof_upload(event, body, params):
+    """Step 1 of proof: a 5-minute ticket to upload one photo or video straight to S3."""
+    user = require_role(event, "citizen", "volunteer", "admin")
+    return 200, upload_ticket(user["user_id"], body.get("content_type"), body.get("size"))
+
+
 def my_reports(event, body, params):
     user = current_user(event)
     items = query_all(table("cases"), "by_reporter", "reporter_id", user["user_id"])
@@ -87,4 +94,5 @@ lambda_handler = router({
     "POST /citizen/reports": report,
     "GET /citizen/reports": my_reports,
     "POST /citizen/reports/{id}/cancel": cancel,
+    "POST /citizen/proof-upload": proof_upload,
 })

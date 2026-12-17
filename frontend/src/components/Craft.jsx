@@ -145,6 +145,7 @@ export function Stamp({ text, color = '#b4442f', show }) {
 const STOPS = [['reported', 'Reported'], ['matched', 'Matched'], ['approved', 'On the way'], ['delivered', 'Delivered']];
 export function RouteLine({ history = [], status }) {
   if (status === 'cancelled') return <div className="route cancelled">Cancelled by reporter</div>;
+  if (status === 'rejected') return <div className="route cancelled">Closed: the coordinator could not confirm the proof</div>;
   const at = Object.fromEntries(history.map((h) => [h.status, h.at]));
   const reached = STOPS.filter(([k]) => at[k]).length;
   return (

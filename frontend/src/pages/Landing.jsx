@@ -43,7 +43,7 @@ export default function Landing() {
             <a className="btn btn-ink big" href="#pin" onClick={(e) => { e.preventDefault(); document.getElementById('pin')?.scrollIntoView({ behavior: 'smooth' }); }}>Report a need</a>
             <Link className="btn btn-line big" to={me ? portalPath(me) : '/signup?role=volunteer'}>{me ? 'Open my desk' : 'I can help'}</Link>
           </div>
-          <p className="fine">No login needed to report. We never ask for the name or photo of a person in need.</p>
+          <p className="fine">Reports come from verified accounts with a photo or video as proof. We never ask for names or faces.</p>
         </div>
         <div className="board" aria-label="Example requests on the needs board">
           {BOARD_NOTES.map((n, i) => (
@@ -80,9 +80,9 @@ export default function Landing() {
           <div className="sheet">
             <div className="sheet-side">
               <h2>Pin a need</h2>
-              <p>Three small steps. Your words are read by AI on AWS, so writing the way you speak is fine.</p>
+              <p>Four small steps. Your words are read by AI on AWS, so writing the way you speak is fine. Add a photo or short video so a coordinator can see it is real.</p>
               <p className="hand side-note">Tip: “4 log, khana, Sindhi Camp” is enough ✓</p>
-              <p className="muted small"><Link to="/signup">Make an account</Link> if you want to follow what happens next.</p>
+              <p className="muted small">You need an account to pin a need. That keeps the board free of fake requests, and lets you follow yours to the doorstep.</p>
             </div>
             <ReportForm />
           </div>
@@ -110,9 +110,9 @@ export default function Landing() {
       <section className="wrap section">
         <Reveal><h2 className="center">How a request travels</h2></Reveal>
         <div className="journey">
-          {[['Reported', 'Anyone pins a need, in their own words. AI on Amazon Bedrock reads how many, what and where.'],
+          {[['Reported', 'A signed-in neighbour pins a need in their own words, with a photo or video. AI on Amazon Bedrock reads how many, what and where.'],
             ['Matched', 'We look for a verified helper in the same PIN code with enough of that exact thing.'],
-            ['On the way', 'A coordinator stamps it. Stock is taken out in the same instant, so it can’t be promised twice.'],
+            ['On the way', 'A coordinator checks the proof and stamps it. Stock is taken out in the same instant, so it can’t be promised twice.'],
             ['Delivered', 'The volunteer marks it done. The person who reported sees the whole route.']].map(([t, d], i) => (
             <Reveal key={t} delay={i * 90} className="journey-stop"><span className="stn-big">{i + 1}</span><h3>{t}</h3><p>{d}</p></Reveal>
           ))}

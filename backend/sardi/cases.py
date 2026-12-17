@@ -1,4 +1,4 @@
-"""Creating a case and finding stock for it. Used by the public and citizen portals and by admin re-match."""
+"""Creating a case and finding stock for it. Used by the citizen portal and by admin re-match."""
 import uuid
 
 from boto3.dynamodb.conditions import Attr
@@ -6,6 +6,7 @@ from boto3.dynamodb.conditions import Attr
 from .categories import CATEGORIES, NEEDS
 from .core import ApiError, integer, now, pin, scan_all, table
 from .parser import parse_report
+from .proof import attach
 
 MAX_TEXT = 500
 
@@ -22,6 +23,7 @@ def find_stock(case):
 
 
 def new_case(body, reporter_id):
+    """Only signed-in users report, and every report carries at least one photo or video."""
     description = str(body.get("text") or "").strip()
     if not description:
         raise ApiError(400, "Please describe what is needed")
@@ -31,6 +33,7 @@ def new_case(body, reporter_id):
     chosen = body.get("category")
     if chosen not in (None, "", *NEEDS):
         raise ApiError(400, "Unknown category")
+    proofs = attach(reporter_id, body.get("proof"))
     p, parsed_by = parse_report(description)
     people = p["people"]
     if body.get("people") not in (None, ""):
@@ -43,7 +46,8 @@ def new_case(body, reporter_id):
             "quantity": max(people, 1) if need in CATEGORIES else 0,
             "area": str(body.get("area") or "").strip()[:80] or p["area"],
             "pin": form_pin or p["pin"], "status": "unmatched", "parsed_by": parsed_by,
-            "ai_need": p["need"], "created": t, "history": [{"status": "reported", "at": t}]}
+            "ai_need": p["need"], "created": t,
+            "proof": proofs, "proof_status": "pending", "history": [{"status": "reported", "at": t}]}
     best = find_stock(case)
     if best:
         case.update(resource_id=best["resource_id"], resource_name=best["name"],
@@ -56,5 +60,7 @@ def new_case(body, reporter_id):
 def public_view(case):
     """What a citizen may see about a case: no internal ids of volunteers."""
     keep = ("case_id", "people", "need", "quantity", "area", "pin", "status", "resource_name",
-            "parsed_by", "ai_need", "created", "history", "text")
-    return {k: case[k] for k in keep if k in case}
+            "parsed_by", "ai_need", "created", "history", "text", "proof_status")
+    out = {k: case[k] for k in keep if k in case}
+    out["proof_count"] = len(case.get("proof") or [])
+    return out
