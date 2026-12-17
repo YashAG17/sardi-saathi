@@ -1,0 +1,29 @@
+"""Creates the same 4 DynamoDB tables as template.yaml inside moto (fake AWS) for tests and local dev."""
+import boto3
+
+TABLES = {
+    "Users": ("user_id", []),
+    "Cases": ("case_id", [("by_reporter", "reporter_id", "created")]),
+    "Resources": ("resource_id", [("by_owner", "owner_id", None)]),
+    "Deliveries": ("delivery_id", [("by_volunteer", "volunteer_id", "created")]),
+}
+
+
+def create_tables():
+    ddb = boto3.resource("dynamodb")
+    for name, (key, indexes) in TABLES.items():
+        attrs = {key: "S"}
+        gsis = []
+        for index, hash_key, range_key in indexes:
+            attrs[hash_key] = "S"
+            schema = [{"AttributeName": hash_key, "KeyType": "HASH"}]
+            if range_key:
+                attrs[range_key] = "N"
+                schema.append({"AttributeName": range_key, "KeyType": "RANGE"})
+            gsis.append({"IndexName": index, "KeySchema": schema, "Projection": {"ProjectionType": "ALL"}})
+        kwargs = {"TableName": name, "BillingMode": "PAY_PER_REQUEST",
+                  "KeySchema": [{"AttributeName": key, "KeyType": "HASH"}],
+                  "AttributeDefinitions": [{"AttributeName": k, "AttributeType": t} for k, t in attrs.items()]}
+        if gsis:
+            kwargs["GlobalSecondaryIndexes"] = gsis
+        ddb.create_table(**kwargs)

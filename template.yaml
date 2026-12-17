@@ -1,0 +1,229 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Sardi Saathi - winter relief (food, blankets, clothes, medicine, shelter...) with three portals (citizen, volunteer, admin).
+  Cognito (sign-in) + API Gateway HTTP API (JWT auth) + 4 Lambdas (one per portal)
+  + 4 DynamoDB tables (on-demand) + Amazon Bedrock. Pay-per-use, nothing runs idle.
+
+Parameters:
+  ModelId:
+    Type: String
+    Default: amazon.nova-lite-v1:0
+    Description: Bedrock model id available IN THIS REGION. Leave empty for the free keyword parser.
+
+Globals:
+  Function:
+    Runtime: python3.13
+    Timeout: 20
+    MemorySize: 256
+    CodeUri: backend/
+    Environment:
+      Variables:
+        TABLE_USERS: !Ref UsersTable
+        TABLE_CASES: !Ref CasesTable
+        TABLE_RESOURCES: !Ref ResourcesTable
+        TABLE_DELIVERIES: !Ref DeliveriesTable
+        MODEL_ID: !Ref ModelId
+
+Resources:
+  # ------------------------------------------------------------ sign-in (Amazon Cognito)
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: sardi-saathi-users
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      Policies:
+        PasswordPolicy: {MinimumLength: 8, RequireLowercase: true, RequireNumbers: true,
+                         RequireSymbols: false, RequireUppercase: false}
+      AccountRecoverySetting:
+        RecoveryMechanisms: [{Name: verified_email, Priority: 1}]
+      VerificationMessageTemplate:
+        DefaultEmailOption: CONFIRM_WITH_CODE
+        EmailSubject: Your Sardi Saathi code
+        EmailMessage: "Your Sardi Saathi verification code is {####}. Stay warm!"
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: sardi-web
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      AccessTokenValidity: 1
+      IdTokenValidity: 1
+      RefreshTokenValidity: 30
+      TokenValidityUnits: {AccessToken: hours, IdToken: hours, RefreshToken: days}
+
+  AdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      UserPoolId: !Ref UserPool
+      GroupName: admin
+      Description: Coordinators who approve matches and volunteers
+
+  # ------------------------------------------------------------ data (Amazon DynamoDB)
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: user_id, AttributeType: S}]
+      KeySchema: [{AttributeName: user_id, KeyType: HASH}]
+
+  CasesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: case_id, AttributeType: S}
+        - {AttributeName: reporter_id, AttributeType: S}
+        - {AttributeName: created, AttributeType: N}
+      KeySchema: [{AttributeName: case_id, KeyType: HASH}]
+      GlobalSecondaryIndexes:
+        - IndexName: by_reporter
+          KeySchema: [{AttributeName: reporter_id, KeyType: HASH}, {AttributeName: created, KeyType: RANGE}]
+          Projection: {ProjectionType: ALL}
+
+  ResourcesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: resource_id, AttributeType: S}
+        - {AttributeName: owner_id, AttributeType: S}
+      KeySchema: [{AttributeName: resource_id, KeyType: HASH}]
+      GlobalSecondaryIndexes:
+        - IndexName: by_owner
+          KeySchema: [{AttributeName: owner_id, KeyType: HASH}]
+          Projection: {ProjectionType: ALL}
+
+  DeliveriesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: delivery_id, AttributeType: S}
+        - {AttributeName: volunteer_id, AttributeType: S}
+        - {AttributeName: created, AttributeType: N}
+      KeySchema: [{AttributeName: delivery_id, KeyType: HASH}]
+      GlobalSecondaryIndexes:
+        - IndexName: by_volunteer
+          KeySchema: [{AttributeName: volunteer_id, KeyType: HASH}, {AttributeName: created, KeyType: RANGE}]
+          Projection: {ProjectionType: ALL}
+
+  # ------------------------------------------------------------ API (one HTTP API, JWT-protected)
+  SardiApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings: {ThrottlingBurstLimit: 20, ThrottlingRateLimit: 10}
+      CorsConfiguration:
+        AllowOrigins: ["*"]
+        AllowMethods: [GET, POST, PUT, OPTIONS]
+        AllowHeaders: [content-type, authorization]
+      Auth:
+        DefaultAuthorizer: Cognito
+        Authorizers:
+          Cognito:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
+              audience: [!Ref UserPoolClient]
+
+  # ------------------------------------------------------------ the four portals
+  PublicFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: sardi-public
+      Handler: public_api.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref CasesTable}
+        - DynamoDBReadPolicy: {TableName: !Ref ResourcesTable}
+        - Statement:
+            - Effect: Allow
+              Action: [bedrock:InvokeModel]
+              Resource:
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/*
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*
+      Events:
+        Report: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /public/reports, Method: POST, Auth: {Authorizer: NONE}}}
+        Stats: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /public/stats, Method: GET, Auth: {Authorizer: NONE}}}
+
+  CitizenFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: sardi-citizen
+      Handler: citizen_api.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref UsersTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref CasesTable}
+        - DynamoDBReadPolicy: {TableName: !Ref ResourcesTable}
+        - Statement:
+            - Effect: Allow
+              Action: [bedrock:InvokeModel]
+              Resource:
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/*
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*
+      Events:
+        GetMe: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /me, Method: GET}}
+        PutMe: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /me, Method: PUT}}
+        Report: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /citizen/reports, Method: POST}}
+        MyReports: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /citizen/reports, Method: GET}}
+        Cancel: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/citizen/reports/{id}/cancel", Method: POST}}
+
+  VolunteerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: sardi-volunteer
+      Handler: volunteer_api.lambda_handler
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref UsersTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref ResourcesTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref DeliveriesTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref CasesTable}
+      Events:
+        MyStock: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /volunteer/resources, Method: GET}}
+        AddStock: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /volunteer/resources, Method: POST}}
+        EditStock: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/volunteer/resources/{id}", Method: PUT}}
+        MyDeliveries: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /volunteer/deliveries, Method: GET}}
+        Delivered: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/volunteer/deliveries/{id}/delivered", Method: POST}}
+
+  AdminFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: sardi-admin
+      Handler: admin_api.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref UsersTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref CasesTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref ResourcesTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref DeliveriesTable}
+      Events:
+        Overview: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /admin/overview, Method: GET}}
+        Cases: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /admin/cases, Method: GET}}
+        Resources: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /admin/resources, Method: GET}}
+        Deliveries: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /admin/deliveries, Method: GET}}
+        Volunteers: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /admin/volunteers, Method: GET}}
+        Approve: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/admin/cases/{id}/approve", Method: POST}}
+        Rematch: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/admin/cases/{id}/rematch", Method: POST}}
+        Category: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/admin/cases/{id}/category", Method: POST}}
+        ApproveVol: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/admin/volunteers/{id}/approve", Method: POST}}
+        RejectVol: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/admin/volunteers/{id}/reject", Method: POST}}
+
+  PublicLogs: {Type: AWS::Logs::LogGroup, Properties: {LogGroupName: /aws/lambda/sardi-public, RetentionInDays: 14}}
+  CitizenLogs: {Type: AWS::Logs::LogGroup, Properties: {LogGroupName: /aws/lambda/sardi-citizen, RetentionInDays: 14}}
+  VolunteerLogs: {Type: AWS::Logs::LogGroup, Properties: {LogGroupName: /aws/lambda/sardi-volunteer, RetentionInDays: 14}}
+  AdminLogs: {Type: AWS::Logs::LogGroup, Properties: {LogGroupName: /aws/lambda/sardi-admin, RetentionInDays: 14}}
+
+Outputs:
+  ApiUrl:
+    Description: apiUrl in frontend config.js
+    Value: !Sub https://${SardiApi}.execute-api.${AWS::Region}.amazonaws.com
+  UserPoolId:
+    Description: userPoolId in frontend config.js
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Description: userPoolClientId in frontend config.js
+    Value: !Ref UserPoolClient
+  Region:
+    Value: !Ref AWS::Region

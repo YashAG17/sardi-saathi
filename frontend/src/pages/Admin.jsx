@@ -1,0 +1,170 @@
+import { useCallback, useEffect, useState } from 'react';
+import { PinnedNote, RouteLine, SplitFlap, Stamp, StockStack, TagLabel } from '../components/Craft';
+import { Empty, Loading, Pill } from '../components/UI';
+import { ago, api } from '../lib/api';
+import { CATEGORIES, catOf, qtyText } from '../lib/categories';
+import { useToast } from '../lib/toast';
+
+const TABS = [['board', 'Needs board'], ['volunteers', 'Volunteers'], ['shelves', 'Shelves'], ['deliveries', 'Deliveries']];
+const FILTERS = [['open', 'Open'], ['matched', 'Ready to stamp'], ['unmatched', 'No stock yet'], ['approved', 'On the way'], ['delivered', 'Delivered'], ['all', 'All']];
+const PAPERS = ['#fffdf6', '#fff6d8', '#eaf3ff', '#f0f7ec', '#fdeef0'];
+
+function CaseNote({ c, i, onAct, working }) {
+  const [stamped, setStamped] = useState(false);
+  const [fixing, setFixing] = useState(false);
+  const approve = async () => { if (await onAct(c.case_id, `/admin/cases/${c.case_id}/approve`, 'Stamped and sent to the volunteer')) setStamped(true); };
+  return (
+    <PinnedNote tilt={[-1.4, 1, -0.6, 1.6][i % 4]} color={PAPERS[i % PAPERS.length]} pin={catOf(c.need).color} className={'case-note ' + c.status}>
+      <div className="note-top"><TagLabel need={c.need} /><Pill status={c.status} /></div>
+      <p className="hand big-hand">“{c.text}”</p>
+      <p className="meta"><b>{qtyText(c.quantity || c.people, c.need)}</b> · {c.area || 'area?'} · {c.pin || 'no PIN'} · {ago(c.created)}</p>
+      <p className="meta">{c.reporter_id === 'anonymous' ? 'anonymous' : 'signed-in neighbour'} · read by {c.parsed_by === 'bedrock' ? 'Bedrock' : 'keywords'}</p>
+      {c.resource_name && <p className="match-line">{c.status === 'matched' ? 'Can come from' : 'From'} <b>{c.resource_name}</b></p>}
+      <RouteLine history={c.history} status={c.status} />
+      {['matched', 'unmatched'].includes(c.status) && (
+        <div className="actions">
+          {c.status === 'matched' && <button className="btn btn-stamp" disabled={working} onClick={approve}>{working ? 'Stamping…' : 'Approve & send'}</button>}
+          <button className="linklike small" disabled={working} onClick={() => onAct(c.case_id, `/admin/cases/${c.case_id}/rematch`, 'Found stock for it')}>Look for stock again</button>
+          <button className="linklike small" onClick={() => setFixing(!fixing)}>Wrong kind?</button>
+        </div>
+      )}
+      {fixing && (
+        <div className="fix-row">
+          {CATEGORIES.map((k) => (
+            <button key={k.key} className="mini-tag" style={{ '--c': k.color }} disabled={working}
+              onClick={() => { setFixing(false); onAct(c.case_id, `/admin/cases/${c.case_id}/category`, 'Changed to ' + k.label, { category: k.key }); }}>
+              {k.label}
+            </button>
+          ))}
+        </div>
+      )}
+      <Stamp show={stamped} text="Approved" color="#b4442f" />
+    </PinnedNote>
+  );
+}
+
+export default function Admin() {
+  const toast = useToast();
+  const [tab, setTab] = useState('board');
+  const [filter, setFilter] = useState('open');
+  const [data, setData] = useState({});
+  const [working, setWorking] = useState(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [overview, cases, volunteers, stock, deliveries] = await Promise.all([
+        api('/admin/overview'), api('/admin/cases'), api('/admin/volunteers'), api('/admin/resources'), api('/admin/deliveries')]);
+      setData({ overview, cases, volunteers, stock, deliveries });
+    } catch (e) { toast(e.message, 'bad'); }
+  }, [toast]);
+  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
+
+  const act = async (key, path, okText, body) => {
+    setWorking(key);
+    let ok = false;
+    try {
+      const out = await api(path, { method: 'POST', body });
+      toast(out?.message || okText, out?.message ? 'bad' : 'ok'); ok = !out?.message;
+    } catch (e) { toast(e.message, 'bad'); }
+    setWorking(null);
+    setTimeout(load, ok ? 900 : 0);
+    return ok;
+  };
+
+  const o = data.overview;
+  if (!o) return <div className="wrap page"><Loading text="Opening the coordinator desk…" /></div>;
+  const by = o.cases_by_status || {};
+  const cases = (data.cases || []).filter((c) => filter === 'all' || (filter === 'open' ? ['matched', 'unmatched'].includes(c.status) : c.status === filter));
+  const pending = (data.volunteers || []).filter((v) => v.status === 'pending' && v.role === 'volunteer');
+  const byCat = {};
+  (data.stock || []).forEach((r) => { if (r.active) byCat[r.category] = (byCat[r.category] || 0) + Number(r.quantity); });
+
+  return (
+    <div className="wrap page">
+      <header className="page-head">
+        <div><p className="hand page-hand">coordinator's desk</p><h1>The city tonight</h1><p className="muted">Refreshes every 15 seconds.</p></div>
+        <button className="btn btn-line" onClick={load}>Refresh</button>
+      </header>
+
+      <div className="station compact">
+        <div className="station-rows six">
+          {[['Ready to stamp', by.matched], ['No stock yet', by.unmatched], ['On the way', by.approved],
+            ['People helped', o.people_helped], ['Items on shelves', o.items_available], ['Volunteers to check', o.volunteers_pending]].map(([l, v]) => (
+            <div className="station-row" key={l}><span>{l}</span><SplitFlap value={v || 0} digits={2} /></div>
+          ))}
+        </div>
+      </div>
+
+      <div className="cat-strip">
+        {CATEGORIES.map((c) => (
+          <div key={c.key} className="cat-cell" style={{ '--c': c.color }}><span>{c.label}</span><b>{byCat[c.key] || 0}</b><small>{c.unit}</small></div>
+        ))}
+      </div>
+
+      <nav className="folder-tabs" role="tablist">
+        {TABS.map(([k, l]) => (
+          <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
+            {l}{k === 'volunteers' && pending.length > 0 && <span className="badge">{pending.length}</span>}
+          </button>
+        ))}
+      </nav>
+
+      <div className="folder">
+        {tab === 'board' && (
+          <>
+            <div className="filters">{FILTERS.map(([k, l]) => <button key={k} className={'filter' + (filter === k ? ' on' : '')} onClick={() => setFilter(k)}>{l}</button>)}</div>
+            {cases.length === 0 ? <Empty title="Nothing pinned here">No requests with this status.</Empty> : (
+              <div className="corkboard">{cases.map((c, i) => <CaseNote key={c.case_id} c={c} i={i} onAct={act} working={working === c.case_id} />)}</div>
+            )}
+          </>
+        )}
+
+        {tab === 'volunteers' && (
+          <div className="cards-grid">
+            {(data.volunteers || []).length === 0 && <Empty title="No applications yet" />}
+            {(data.volunteers || []).map((v) => (
+              <div key={v.user_id} className="id-card">
+                <div className="id-photo">{(v.org || v.display_name || '?').slice(0, 1).toUpperCase()}</div>
+                <div className="id-body">
+                  <div className="note-top"><b>{v.org || v.display_name}</b><Pill status={v.role === 'citizen' ? 'rejected' : v.status} /></div>
+                  <p className="meta">{v.display_name} · {v.email}</p>
+                  <p className="meta">Phone {v.phone || '—'} · {v.area || '—'} {v.pin || ''}</p>
+                  {v.status === 'pending' && v.role === 'volunteer' && (
+                    <div className="actions">
+                      <button className="btn btn-ink sm" disabled={working === v.user_id} onClick={() => act(v.user_id, `/admin/volunteers/${v.user_id}/approve`, 'Volunteer verified')}>Verify</button>
+                      <button className="btn btn-line sm" disabled={working === v.user_id} onClick={() => act(v.user_id, `/admin/volunteers/${v.user_id}/reject`, 'Application declined')}>Decline</button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {tab === 'shelves' && (
+          <div className="shelf">
+            {(data.stock || []).map((r) => (
+              <div key={r.resource_id} className={'crate' + (r.active ? '' : ' paused')} style={{ '--c': catOf(r.category).color }}>
+                <div className="crate-label"><TagLabel need={r.category} /><span className="crate-name">{r.name}</span><small>{r.area} · {r.pin} · {r.active ? 'live' : 'paused'}</small></div>
+                <StockStack quantity={r.quantity} need={r.category} />
+                <div className="crate-controls"><span className="crate-n"><b>{r.quantity}</b> {catOf(r.category).unit}</span></div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {tab === 'deliveries' && (
+          <ul className="ledger">
+            {(data.deliveries || []).length === 0 && <Empty title="No deliveries yet">Approve a request to create one.</Empty>}
+            {(data.deliveries || []).map((d) => (
+              <li key={d.delivery_id}>
+                <span><TagLabel need={d.need} /> {qtyText(d.quantity, d.need)} → {d.area || '?'} {d.pin} <small className="muted">from {d.resource_name}</small></span>
+                <span><Pill status={d.status} /> <small className="muted">{ago(d.delivered_at || d.created)}</small></span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}

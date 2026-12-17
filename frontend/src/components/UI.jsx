@@ -1,0 +1,55 @@
+import { useState } from 'react';
+import { Link, NavLink, Navigate, useNavigate } from 'react-router-dom';
+import { STATUS_LABEL } from '../lib/api';
+import { Snowflake } from './Icons';
+import { portalPath, useSession } from '../lib/session';
+
+export function Navbar() {
+  const { me, logout } = useSession();
+  const [open, setOpen] = useState(false);
+  const nav = useNavigate();
+  const out = () => { logout(); setOpen(false); nav('/'); };
+  return (
+    <header className="nav">
+      <div className="wrap nav-in">
+        <Link to="/" className="brand" onClick={() => setOpen(false)}><span className="flake"><Snowflake size={22} /></span><span>Sardi Saathi<small>sardi ka saathi</small></span></Link>
+        <button className="burger" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}>☰</button>
+        <nav className={'nav-links' + (open ? ' open' : '')} onClick={() => setOpen(false)}>
+          <NavLink to="/" end>Home</NavLink>
+          <NavLink to="/report">Report</NavLink>
+          {me && <NavLink to={portalPath(me)}>{me.role === 'admin' ? 'Admin' : me.role === 'volunteer' ? 'Volunteer' : 'My reports'}</NavLink>}
+          {me && <NavLink to="/account">Account</NavLink>}
+          {me
+            ? <button className="btn ghost sm" onClick={out}>Log out <span className="who">{me.display_name}</span></button>
+            : <><NavLink to="/login">Log in</NavLink><Link className="btn sm" to="/signup">Join</Link></>}
+        </nav>
+      </div>
+    </header>
+  );
+}
+
+export function RequireRole({ roles, children }) {
+  const { me, loading } = useSession();
+  if (loading) return <Loading />;
+  if (!me) return <Navigate to="/login" replace />;
+  if (!roles.includes(me.role)) return <Navigate to={portalPath(me)} replace />;
+  return children;
+}
+
+export const Loading = ({ text = 'Loading…' }) => <div className="loading"><span className="spinner" />{text}</div>;
+
+export function Empty({ title, children }) {
+  return <div className="empty"><b>{title}</b>{children && <p>{children}</p>}</div>;
+}
+
+export const Pill = ({ status }) => <span className={'pill ' + status}>{STATUS_LABEL[status] || status}</span>;
+
+export function Field({ label, hint, children }) {
+  return <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
+}
+
+export function useBusy() {
+  const [busy, setBusy] = useState(false);
+  const run = async (fn) => { setBusy(true); try { return await fn(); } finally { setBusy(false); } };
+  return [busy, run];
+}

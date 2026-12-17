@@ -1,0 +1,122 @@
+# Sardi Saathi: run it and deploy it (beginner guide)
+
+## Part A. Run it on your Windows laptop (10 minutes, free, no AWS)
+
+You only need **Python** (python.org, tick "Add python.exe to PATH" while installing).
+The website is already built (in `frontend/dist`), so you do **not** need Node.js for this.
+
+Open PowerShell inside the project folder (the one with `README.md`), then:
+
+```powershell
+py -m pip install -r requirements-dev.txt
+py local\dev_server.py
+```
+
+Open **http://localhost:8000**. Log in with a demo account (password `demo1234`):
+
+| Account | What you can try |
+|---|---|
+| `citizen@demo.in` | Report a need, follow its timeline, cancel it |
+| `volunteer@demo.in` | Change stock on the shelf (food, blankets, medicine...), pause stock, mark deliveries delivered |
+| `admin@demo.in` | Approve matches, verify the waiting volunteer "Ravi", see everything |
+
+Stop with Ctrl+C. Data resets on every restart. Run the tests with `py -m pytest -q` (19 pass).
+
+**Changing the design?** Install Node.js LTS, then in `frontend\`: `npm install`, then
+`npm run build`, and restart the dev server. (`npm run dev` gives live reload on port 5173
+while `dev_server.py` keeps running.)
+
+---
+
+## Part B. Put it on AWS (about 45 minutes, browser only)
+
+Cost: pennies. Everything is pay-per-request and nothing runs while idle.
+
+```
+Browser (Amplify) -> API Gateway (Cognito login check) -> 4 Lambdas -> 4 DynamoDB tables
+                                                             \-> Bedrock (Nova Lite)
+```
+
+### 0. Pick ONE region (Sydney recommended)
+Your account is on the new AWS "projects" plan, which blocks cross-Region features, so the AI model
+must run inside your own region. Check your project's region at settings.aws.com/projects.
+**Asia Pacific (Sydney) `ap-southeast-2`** runs Nova Lite in-Region. Select it in the console's
+top-right menu and keep it there.
+
+### 1. Safety (5 min)
+Billing > Budgets > monthly budget with email alerts at $5 and $20. Turn on MFA for the root user.
+
+### 2. Try the AI once (5 min)
+Bedrock > Playground > Amazon Nova Lite. Ask: `Reply only JSON with people, need, area, pin: ek aunty ko tez bukhar hai, dawai chahiye, 302021`.
+Accept any terms it asks for. The model ID should be `amazon.nova-lite-v1:0`.
+
+### 3. Deploy the backend (15 min)
+Click the `>_` **CloudShell** icon. Actions > Upload file > `sardi-saathi.zip`. Then:
+
+```bash
+unzip -q sardi-saathi.zip && cd sardi-saathi
+sam build
+sam deploy --guided
+```
+
+| Question | Answer |
+|---|---|
+| Stack Name | `sardi-saathi` (keep exactly this, the scripts use it) |
+| AWS Region | `ap-southeast-2` (your region) |
+| Parameter ModelId | press Enter (`amazon.nova-lite-v1:0`) |
+| Confirm changes before deploy | `y` |
+| Allow SAM CLI IAM role creation | `y` |
+| Disable rollback | `n` |
+| "... has no authentication. Is this okay?" (asked for the public routes) | `y` |
+| Save arguments to configuration file | `y` |
+
+Type `y` at "Deploy this changeset?". After 3 to 4 minutes you get **Outputs**. Then:
+
+```bash
+bash scripts/smoke_test.sh https://YOUR-ApiUrl-FROM-OUTPUTS
+```
+Check for `"parsed_by": "bedrock"` and `Unauthorized` at the end. Both mean it works.
+
+### 4. Put the website online (10 min)
+```bash
+bash scripts/package_frontend.sh
+```
+This writes your API and Cognito settings into the site and creates `frontend.zip`.
+Actions > Download file > `sardi-saathi/frontend.zip`. Then **AWS Amplify > Create new app >
+Deploy without Git**, name `sardi-saathi`, branch `main`, drop the zip, Save and deploy.
+Open the `https://main.xxxx.amplifyapp.com` link.
+
+### 5. Create your accounts (10 min)
+1. On the live site, **Join** with your own email, verify with the emailed code.
+2. In CloudShell make yourself coordinator: `bash scripts/make_admin.sh you@example.com`.
+   Log out and in again: the Admin portal appears.
+3. Use a second email (or a friend) to **Join as volunteer**. Verify them from your Admin portal.
+4. As the volunteer, add stock: pick a category tag, e.g. Food, 40 meals, "Demo Kitchen", Malviya Nagar, 302017.
+   Add a second line, e.g. Blankets, 20, same PIN.
+
+### 6. The demo story (for your video)
+1. Home page, logged out: report "station ke bahar 6 log bhookhe hain" + 302017 without picking a tag.
+   The receipt shows **Bedrock** chose Food, 6 meals, and the match. Then pick the Blankets tag and
+   report "teen log hain, Malviya Nagar" to show the reporter can choose the category too.
+2. Admin: the note is "Matched". Press the **Approve & send** stamp. Stock drops, a delivery is created.
+3. Volunteer: the delivery appears. **Mark delivered**.
+4. Citizen (signed in): the timeline shows Reported, Matched, On the way, Delivered.
+5. **No-oversell moment:** volunteer sets a shelf line to 5 blankets. Send two blanket reports of 3 people.
+   Approve the first, approve the second: "Not enough blankets left". Stock stays at 2, never -1.
+   Then **Look for stock again** finds other stock. Bonus: on a wrongly tagged note, use **Wrong kind?**
+   to switch it (e.g. to Medicine) and watch it re-match. Explain: one DynamoDB transaction checks and updates together.
+6. Show Cognito users, DynamoDB tables and the 4 Lambdas in the console for 10 seconds.
+
+### When something breaks
+| You see | Fix |
+|---|---|
+| Orange "Setup needed" bar | You uploaded a zip without running `package_frontend.sh` first |
+| "Please verify your email" | Enter the code from the email (check spam) |
+| Admin portal missing | Run `make_admin.sh`, then log out and back in |
+| Volunteer sees "waiting for admin approval" | Approve them in Admin > Volunteers |
+| "Server error" | CloudWatch > Log groups > `/aws/lambda/sardi-…` > newest stream |
+| `parsed_by: keywords` | Bedrock refused; the log line `bedrock parse failed` says why (usually model/region) |
+| `sam deploy` says a function name already exists | Delete old hand-made Lambdas named `sardi-*`, then deploy again |
+
+### After the hackathon
+`sam delete --stack-name sardi-saathi`, then delete the Amplify app.
