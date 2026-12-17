@@ -141,8 +141,12 @@ def current_user(event, create=True):
     user = get_user(sub)
     is_admin = "admin" in groups(c)
     if user is None and create:
-        user = {"user_id": sub, "email": c.get("email", ""), "role": "admin" if is_admin else "citizen",
-                "status": "active", "display_name": (c.get("email", "").split("@")[0] or "friend")[:40],
+        username = c.get("cognito:username") or c.get("preferred_username") or ""
+        if username == sub or "@" in username:  # pools that log in by email have no real username
+            username = ""
+        user = {"user_id": sub, "email": c.get("email", ""), "username": username,
+                "role": "admin" if is_admin else "citizen", "status": "active",
+                "display_name": (username or c.get("email", "").split("@")[0] or "friend")[:40],
                 "created": now()}
         table("users").put_item(Item=user)
     if user is not None and is_admin and user.get("role") != "admin":

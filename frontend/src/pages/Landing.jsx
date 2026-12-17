@@ -7,6 +7,7 @@ import { api } from '../lib/api';
 import { CATEGORIES } from '../lib/categories';
 import { config } from '../lib/config';
 import { portalPath, useSession } from '../lib/session';
+import { greeting, useTheme } from '../lib/theme';
 
 const BOARD_NOTES = [
   { text: '6 log bhookhe hain, railway station ke bahar', tag: 'food', where: 'Sindhi Camp · 302006', tilt: -4, paper: '#fff6d8' },
@@ -22,6 +23,7 @@ const PORTALS = [
 
 export default function Landing() {
   const { me } = useSession();
+  const [theme] = useTheme();
   const [stats, setStats] = useState(null);
   useEffect(() => {
     const load = () => api('/public/stats', { auth: false }).then(setStats).catch(() => {});
@@ -35,7 +37,8 @@ export default function Landing() {
     <>
       <section className="hero wrap">
         <div className="hero-copy">
-          <p className="hand hero-hand">Jaipur · sardi 2026</p>
+          <p className="hand hero-hand">{theme === 'dark' ? greeting('dark') + ' ☾' : 'Jaipur · sardi 2026'}</p>
+          <p className="night-greeting">Raat thandi hai. Kisi ko khana, kambal ya chhat chahiye? Board pe laga dijiye.</p>
           <h1>Is sardi, koi <span className="underlined">akela<Squiggle color="#b4442f" /></span> na rahe.</h1>
           <p className="lead">Seen someone hungry, cold or sick tonight? Pin it to the board. Neighbours, shelters
             and volunteers nearby see it, and a coordinator sends what is needed: food, blankets, medicine, a bed.</p>

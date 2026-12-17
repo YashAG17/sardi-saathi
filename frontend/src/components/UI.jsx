@@ -3,9 +3,11 @@ import { Link, NavLink, Navigate, useNavigate } from 'react-router-dom';
 import { STATUS_LABEL } from '../lib/api';
 import { Snowflake } from './Icons';
 import { portalPath, useSession } from '../lib/session';
+import { useTheme } from '../lib/theme';
 
 export function Navbar() {
   const { me, logout } = useSession();
+  const [theme, toggleTheme] = useTheme();
   const [open, setOpen] = useState(false);
   const nav = useNavigate();
   const out = () => { logout(); setOpen(false); nav('/'); };
@@ -15,12 +17,16 @@ export function Navbar() {
         <Link to="/" className="brand" onClick={() => setOpen(false)}><span className="flake"><Snowflake size={22} /></span><span>Sardi Saathi<small>sardi ka saathi</small></span></Link>
         <button className="burger" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}>☰</button>
         <nav className={'nav-links' + (open ? ' open' : '')} onClick={() => setOpen(false)}>
+          <button type="button" className="theme-toggle" onClick={(e) => { e.stopPropagation(); toggleTheme(); }}
+            aria-label={theme === 'dark' ? 'Switch to day mode' : 'Switch to night mode'} title={theme === 'dark' ? 'Day mode' : 'Night mode'}>
+            <span className="ico" aria-hidden="true">{theme === 'dark' ? '☀' : '☾'}</span>{theme === 'dark' ? 'Day' : 'Night'}
+          </button>
           <NavLink to="/" end>Home</NavLink>
           <NavLink to="/report">Report</NavLink>
           {me && <NavLink to={portalPath(me)}>{me.role === 'admin' ? 'Admin' : me.role === 'volunteer' ? 'Volunteer' : 'My reports'}</NavLink>}
           {me && <NavLink to="/account">Account</NavLink>}
           {me
-            ? <button className="btn ghost sm" onClick={out}>Log out <span className="who">{me.display_name}</span></button>
+            ? <button className="btn ghost sm" onClick={out}>Log out <span className="who">{me.username ? '@' + me.username : me.display_name}</span></button>
             : <><NavLink to="/login">Log in</NavLink><Link className="btn sm" to="/signup">Join</Link></>}
         </nav>
       </div>

@@ -72,6 +72,7 @@ function CaseNote({ c, i, onAct, working }) {
       <div className="note-top"><TagLabel need={c.need} /><Pill status={c.status} /></div>
       <p className="hand big-hand">“{c.text}”</p>
       <p className="meta"><b>{qtyText(c.quantity || c.people, c.need)}</b> · {c.area || 'area?'} · {c.pin || 'no PIN'} · {ago(c.created)}</p>
+      {(c.group_cases || []).length > 1 && <p className="meta group-line">🔗 one of {c.group_cases.length} things in the same report · one proof check covers all</p>}
       <p className="meta">signed-in neighbour · read by {c.parsed_by === 'bedrock' ? 'Bedrock' : 'keywords'}</p>
       <button type="button" className={'proof-chip ' + (c.proof_status || 'pending')} onClick={() => setViewing(true)}>
         <span aria-hidden="true">📎</span> {(c.proof || []).length} proof · {PROOF_LABEL[c.proof_status] || PROOF_LABEL.pending}

@@ -35,7 +35,7 @@ export default function Account() {
   return (
     <div className="wrap page narrow">
       <header className="page-head">
-        <div><p className="hand page-hand">your card</p><h1>{me.display_name}</h1><p className="muted">{me.email}</p></div>
+        <div><p className="hand page-hand">your card</p><h1>{me.display_name}</h1><p className="muted">{me.username && <b>@{me.username} · </b>}{me.email}</p></div>
         <div className="head-pills"><span className={'role-badge ' + me.role}>{ROLE_NAME[me.role]}</span><Pill status={me.status} /></div>
       </header>
       {me.volunteer_request === 'rejected' && me.role === 'citizen' && (

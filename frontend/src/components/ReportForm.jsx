@@ -8,9 +8,9 @@ import { PinnedNote, Stamp, TagPicker } from './Craft';
 import { Field, useBusy } from './UI';
 
 const EXAMPLES = [
-  ['station ke bahar 6 log bhookhe hain', '302017', 'food'],
-  ['teen log hain, kambal chahiye, Malviya Nagar', '302017', 'blankets'],
-  ['ek aunty ko tez bukhar hai, dawai chahiye', '302021', 'medicine'],
+  ['station ke bahar 6 log bhookhe hain', '302017', ['food']],
+  ['teen log thand me hain, khana aur kambal chahiye', '302017', ['food', 'blankets']],
+  ['ek aunty ko tez bukhar hai, dawai chahiye', '302021', ['medicine']],
 ];
 const MAX_FILES = 3;
 
@@ -82,7 +82,7 @@ function ProofPicker({ files, setFiles }) {
 
 export default function ReportForm({ onDone }) {
   const { me } = useSession();
-  const [category, setCategory] = useState('');
+  const [categories, setCategories] = useState([]);
   const [text, setText] = useState('');
   const [pin, setPin] = useState('');
   const [people, setPeople] = useState('');
@@ -102,8 +102,8 @@ export default function ReportForm({ onDone }) {
     if (files.some((f) => f.state !== 'done')) return setError('Wait for the upload to finish.');
     if (pin && !/^\d{6}$/.test(pin)) return setError('PIN code must be 6 digits.');
     try {
-      const c = await api('/citizen/reports', { method: 'POST', body: { text, pin, category, people, proof: files.map((f) => f.key) } });
-      setResult(c); setText(''); setPeople(''); setFiles([]);
+      const c = await api('/citizen/reports', { method: 'POST', body: { text, pin, categories, people, proof: files.map((f) => f.key) } });
+      setResult(c); setText(''); setPeople(''); setFiles([]); setCategories([]);
       toast('Pinned. A coordinator will check your proof.');
       onDone?.(c);
     } catch (err) { setError(err.message); }
@@ -111,8 +111,9 @@ export default function ReportForm({ onDone }) {
 
   return (
     <form className="report-form" onSubmit={submit}>
-      <p className="step-label"><span>1</span> What is needed? <em>(or leave it, we'll read it from your words)</em></p>
-      <TagPicker value={category} onChange={setCategory} />
+      <p className="step-label"><span>1</span> What is needed? <em>(tick one or more, up to 4, or leave it and we'll read it from your words)</em></p>
+      <TagPicker multiple value={categories} onChange={setCategories} />
+      {categories.length > 1 && <p className="multi-note hand">{categories.length} things in one report: each gets its own match and delivery ✓</p>}
 
       <p className="step-label"><span>2</span> What did you see?</p>
       <Field label="One line is enough. Hindi, English or Hinglish. No names or phone numbers of the person please.">
@@ -122,7 +123,7 @@ export default function ReportForm({ onDone }) {
       <div className="examples">
         <span>Try:</span>
         {EXAMPLES.map(([t, p, c]) => (
-          <button type="button" key={t} className="linklike" onClick={() => { setText(t); setPin(p); setCategory(c); }}>“{t}”</button>
+          <button type="button" key={t} className="linklike" onClick={() => { setText(t); setPin(p); setCategories(c); }}>“{t}”</button>
         ))}
       </div>
 
@@ -143,11 +144,16 @@ export default function ReportForm({ onDone }) {
             <span>{result.parsed_by === 'bedrock' ? 'Read by Amazon Bedrock' : 'Read by keyword reader'}</span>
             <Stamp show text="Proof sent" color="#3c6e9e" />
           </div>
-          <p className="hand">{qtyText(result.quantity || result.people, result.need)} · {catOf(result.need).label}</p>
           <p className="receipt-meta">{result.area || 'area not given'} · {result.pin || 'no PIN'} · {result.proof_count} proof file{result.proof_count === 1 ? '' : 's'}</p>
-          <p>{result.status === 'matched'
-            ? `${result.resource_name} has enough. A coordinator checks your proof, then sends it.`
-            : 'Nobody nearby has this right now. Coordinators can see it on the board.'}</p>
+          <ul className="receipt-items">
+            {(result.items || [result]).map((it) => (
+              <li key={it.case_id}>
+                <span className="hand">{qtyText(it.quantity || it.people, it.need)} · {catOf(it.need).label}</span>
+                <small>{it.status === 'matched' ? `${it.resource_name} has enough` : 'nobody nearby has this yet'}</small>
+              </li>
+            ))}
+          </ul>
+          <p>A coordinator checks your proof once, then sends what is available.</p>
         </PinnedNote>
       )}
     </form>

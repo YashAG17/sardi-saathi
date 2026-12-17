@@ -40,6 +40,7 @@ export default function Citizen() {
                 <div className="note-top"><TagLabel need={r.need} /><Pill status={r.status} /></div>
                 <p className="hand big-hand">“{r.text}”</p>
                 <p className="meta">{qtyText(r.quantity || r.people, r.need)} · {r.area || 'area not given'} · {r.pin || 'no PIN'} · {ago(r.created)}</p>
+                {r.group_size > 1 && <p className="meta">one of {r.group_size} things in the same report</p>}
                 {r.resource_name && <p className="meta">Coming from <b>{r.resource_name}</b></p>}
                 {r.proof_status && <p className={'proof-chip static ' + r.proof_status}>📎 {r.proof_count || 0} proof · {
                   { pending: 'waiting for a coordinator to check', verified: 'checked, looks genuine', rejected: 'could not be confirmed' }[r.proof_status]}</p>}

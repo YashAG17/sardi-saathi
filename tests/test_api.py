@@ -371,3 +371,50 @@ def test_approve_waits_for_genuine_proof_and_fake_is_rejected():
     assert rejected["status"] == "rejected" and rejected["proof_status"] == "rejected"
     assert call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=fake["case_id"])[0] == 409
     assert stock_of(next(r["resource_id"] for r in call("GET", "/admin/resources", user=ADMIN)[1])) == 17
+
+
+# ----------------------------------------------------------------- several things in one report + usernames
+
+def test_one_report_can_ask_for_several_things():
+    vol = make_volunteer()
+    food = add_stock(vol, 10, name="Demo Kitchen", category="food")
+    clothes = add_stock(vol, 10, name="Demo Wardrobe", category="warm_clothes")
+    code, r = submit({"text": "3 log hain, bhookhe aur thand", "pin": "302017", "people": 3,
+                      "categories": ["food", "warm_clothes", "medicine"]}, verify=False)
+    assert code == 201 and len(r["items"]) == 3
+    by_need = {c["need"]: c for c in r["items"]}
+    assert by_need["food"]["status"] == "matched" and by_need["warm_clothes"]["status"] == "matched"
+    assert by_need["medicine"]["status"] == "unmatched"  # no medicine stock: the rest still goes ahead
+    assert len({c["group_id"] for c in r["items"]}) == 1 and all(c["group_size"] == 3 for c in r["items"])
+    # one proof check covers the whole report
+    assert call("POST", "/admin/cases/{id}/verify", {"genuine": True}, ADMIN, id=by_need["food"]["case_id"])[0] == 200
+    for need in ("food", "warm_clothes"):
+        assert call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=by_need[need]["case_id"])[0] == 200
+    assert stock_of(food["resource_id"]) == 7 and stock_of(clothes["resource_id"]) == 7
+    _, mine = call("GET", "/citizen/reports", user=CITIZEN)
+    assert sorted(c["status"] for c in mine) == ["approved", "approved", "unmatched"]
+    assert all(c["proof_status"] == "verified" for c in mine)
+
+
+def test_fake_proof_closes_every_item_of_the_report():
+    add_stock(make_volunteer(), 10, category="food")
+    _, r = submit({"text": "khana aur kambal", "pin": "302017", "categories": ["food", "blankets"]}, verify=False)
+    assert call("POST", "/admin/cases/{id}/verify", {"genuine": False}, ADMIN, id=r["items"][1]["case_id"])[0] == 200
+    _, mine = call("GET", "/citizen/reports", user=CITIZEN)
+    assert [c["status"] for c in mine] == ["rejected", "rejected"]
+
+
+def test_report_categories_are_checked():
+    assert submit({"text": "x", "pin": "302017", "categories": ["food", "gold"]})[0] == 400
+    assert submit({"text": "x", "pin": "302017", "categories": "food"})[0] == 400
+    assert submit({"text": "x", "pin": "302017", "categories": ["food", "blankets", "medicine", "shelter", "hygiene"]})[0] == 400
+    code, r = submit({"text": "x", "pin": "302017", "categories": ["food", "food"]})
+    assert code == 201 and len(r["items"]) == 1
+
+
+def test_username_from_cognito_is_kept():
+    u = who("user-9", "neha@demo.in")
+    u["cognito:username"] = "neha_jaipur"
+    me = call("GET", "/me", user=u)[1]
+    assert me["username"] == "neha_jaipur" and me["display_name"] == "neha_jaipur"
+    assert call("GET", "/me", user=who("user-10", "x@demo.in"))[1]["username"] == ""

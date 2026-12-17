@@ -13,23 +13,28 @@ export function Snowfall() {
   useEffect(() => {
     if (reduced()) return undefined;
     const cv = ref.current; const ctx = cv.getContext('2d');
-    let flakes = []; let raf;
+    let flakes = []; let raf; let dayCount = 0;
     const size = () => {
       const dpr = Math.min(devicePixelRatio || 1, 2);
       cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      flakes = Array.from({ length: Math.min(110, Math.floor(innerWidth / 13)) }, () => ({
+      dayCount = Math.min(110, Math.floor(innerWidth / 13)); // night mode adds more, bigger snow
+      flakes = Array.from({ length: Math.min(170, Math.floor(innerWidth / 8)) }, () => ({
         x: Math.random() * innerWidth, y: Math.random() * innerHeight, r: Math.random() * 2.4 + 0.8,
         s: Math.random() * 0.5 + 0.2, w: Math.random() * 6, o: Math.random() * 0.35 + 0.25,
       }));
     };
+    let night = false;
     const tick = () => {
+      night = document.documentElement.dataset.theme === 'dark';
       if (!document.hidden) {
         ctx.clearRect(0, 0, innerWidth, innerHeight);
-        for (const f of flakes) {
-          f.y += f.s; f.w += 0.012; f.x += Math.sin(f.w) * 0.3;
+        const shown = night ? flakes.length : dayCount;
+        for (let i = 0; i < shown; i += 1) {
+          const f = flakes[i];
+          f.y += night ? f.s * 1.4 : f.s; f.w += 0.012; f.x += Math.sin(f.w) * (night ? 0.5 : 0.3);
           if (f.y > innerHeight + 5) { f.y = -5; f.x = Math.random() * innerWidth; }
-          ctx.globalAlpha = f.o; ctx.fillStyle = '#7f9cbc';
-          ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.283); ctx.fill();
+          ctx.globalAlpha = night ? Math.min(1, f.o + 0.4) : f.o; ctx.fillStyle = night ? '#f2f8ff' : '#7f9cbc';
+          ctx.beginPath(); ctx.arc(f.x, f.y, night ? f.r * 1.25 : f.r, 0, 6.283); ctx.fill();
         }
       }
       raf = requestAnimationFrame(tick);
@@ -65,13 +70,20 @@ export function ClickSpark() {
 }
 
 /* ---------- Luggage-tag picker for categories (like the tags on donated bundles) */
-export function TagPicker({ value, onChange, compact = false }) {
+/** Luggage tags. Single choice (value: string) or, with `multiple`, several (value: array). */
+export function TagPicker({ value, onChange, compact = false, multiple = false, max = 4 }) {
+  const isOn = (k) => (multiple ? value.includes(k) : value === k);
+  const toggle = (k) => {
+    if (!multiple) return onChange(value === k ? '' : k);
+    if (value.includes(k)) return onChange(value.filter((x) => x !== k));
+    if (value.length < max) onChange([...value, k]);
+  };
   return (
-    <div className={'tags' + (compact ? ' compact' : '')} role="radiogroup" aria-label="Kind of help">
+    <div className={'tags' + (compact ? ' compact' : '')} role={multiple ? 'group' : 'radiogroup'} aria-label="Kind of help">
       {CATEGORIES.map((c) => (
-        <button key={c.key} type="button" role="radio" aria-checked={value === c.key}
-          className={'tag' + (value === c.key ? ' on' : '')} style={{ '--c': c.color }}
-          onClick={() => onChange(value === c.key ? '' : c.key)}>
+        <button key={c.key} type="button" role={multiple ? 'checkbox' : 'radio'} aria-checked={isOn(c.key)}
+          className={'tag' + (isOn(c.key) ? ' on' : '')} style={{ '--c': c.color }}
+          onClick={() => toggle(c.key)}>
           <span className="tag-hole" />
           <CategoryIcon name={c.key} size={compact ? 26 : 34} />
           <b>{c.label}</b>

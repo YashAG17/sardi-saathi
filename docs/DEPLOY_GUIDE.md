@@ -16,11 +16,11 @@ Open **http://localhost:8000**. Log in with a demo account (password `demo1234`)
 
 | Account | What you can try |
 |---|---|
-| `citizen@demo.in` | Report a need with a photo/video, follow its timeline, cancel it |
-| `volunteer@demo.in` | Change stock on the shelf (food, blankets, medicine...), pause stock, mark deliveries delivered |
-| `admin@demo.in` | Approve matches, verify the waiting volunteer "Ravi", see everything |
+| `rohan` (citizen@demo.in) | Report one or several needs with a photo/video, follow them, cancel |
+| `asha` (volunteer@demo.in) | Change stock on the shelf (food, blankets, medicine...), pause stock, mark deliveries delivered |
+| `admin` (admin@demo.in) | Check proof, approve matches, verify the waiting volunteer "Ravi", see everything |
 
-Stop with Ctrl+C. Data resets on every restart. Run the tests with `py -m pytest -q` (19 pass).
+Stop with Ctrl+C. Data resets on every restart. Run the tests with `py -m pytest -q` (33 pass).
 
 **Changing the design?** Install Node.js LTS, then in `frontend\`: `npm install`, then
 `npm run build`, and restart the dev server. (`npm run dev` gives live reload on port 5173
@@ -88,8 +88,8 @@ Deploy without Git**, name `sardi-saathi`, branch `main`, drop the zip, Save and
 Open the `https://main.xxxx.amplifyapp.com` link.
 
 ### 5. Create your accounts (10 min)
-1. On the live site, **Join** with your own email, verify with the emailed code.
-2. In CloudShell make yourself coordinator: `bash scripts/make_admin.sh you@example.com`.
+1. On the live site, **Join** with a username and your own email, verify with the emailed code.
+2. In CloudShell make yourself coordinator: `bash scripts/make_admin.sh your_username`.
    Log out and in again: the Admin portal appears.
 3. Use a second email (or a friend) to **Join as volunteer**. Verify them from your Admin portal.
 4. As the volunteer, add stock: pick a category tag, e.g. Food, 40 meals, "Demo Kitchen", Malviya Nagar, 302017.
@@ -97,7 +97,9 @@ Open the `https://main.xxxx.amplifyapp.com` link.
 
 ### 6. The demo story (for your video)
 1. Home page, logged out: scroll to "Pin a need". It says **Log in to pin a need**: no fake anonymous requests.
-2. Log in as the citizen. Report "station ke bahar 6 log bhookhe hain" + 302017 without picking a tag,
+2. Log in as the citizen (with the username). Tick **Food** and **Warm clothes**, write
+   "teen log thand me hain, khana aur garam kapde chahiye" + 302017: one report, two matched items.
+   Or report "station ke bahar 6 log bhookhe hain" + 302017 without picking a tag,
    and add a photo (on a phone the button opens the camera). The receipt shows **Bedrock** chose Food,
    6 meals, and the match. The photo went straight to a private **S3** bucket.
 3. Admin: the note says "Proof not checked" and the stamp is locked. Press **Check proof**, look at
@@ -109,7 +111,8 @@ Open the `https://main.xxxx.amplifyapp.com` link.
    Then **Look for stock again** finds other stock. Bonus: on a wrongly tagged note, use **Wrong kind?**
    to switch it (e.g. to Medicine) and watch it re-match. Explain: one DynamoDB transaction checks and updates together.
 7. Bonus: mark one report **Looks fake**: it closes and the citizen sees why.
-8. Show Cognito users, DynamoDB tables, the S3 proof bucket and the 4 Lambdas in the console for 10 seconds.
+8. Press **Night** in the top bar: the site turns into a winter night (good for the video intro).
+9. Show Cognito users, DynamoDB tables, the S3 proof bucket and the 4 Lambdas in the console for 10 seconds.
 
 ### When something breaks
 | You see | Fix |

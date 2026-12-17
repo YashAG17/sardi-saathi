@@ -130,15 +130,30 @@ def verify_proof(event, body, params):
         values = {":p": "rejected", ":r": "rejected", ":a": admin["user_id"], ":t": t, ":n": note,
                   ":h": [{"status": "rejected", "at": t}]}
     values.update({":u": "unmatched", ":m": "matched", ":pending": "pending"})
-    try:
+    case_id = params.get("id", "")
+    case = table("cases").get_item(Key={"case_id": case_id}).get("Item")
+    if not case:
+        raise ApiError(404, "No such case")
+
+    def mark(cid):
         table("cases").update_item(
-            Key={"case_id": params.get("id", "")}, UpdateExpression=expr,
+            Key={"case_id": cid}, UpdateExpression=expr,
             ConditionExpression="#s IN (:u, :m) AND proof_status = :pending",
             ExpressionAttributeNames={"#s": "status"}, ExpressionAttributeValues=values)
+    try:
+        mark(case_id)
     except ClientError as e:
         if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
             raise ApiError(409, "This proof was already checked, or the case is closed")
         raise
+    # the other things asked for in the same report share this proof: same decision for them
+    for sibling in case.get("group_cases") or []:
+        if sibling != case_id:
+            try:
+                mark(sibling)
+            except ClientError as e:
+                if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                    raise
     return 200, {"proof_status": "verified" if genuine else "rejected"}
 
 

@@ -5,7 +5,8 @@
     open http://localhost:8000
 
 It runs the exact same four portal Lambdas that run on AWS. Sign-in is faked with demo
-accounts (password demo1234): citizen@demo.in, volunteer@demo.in, admin@demo.in.
+accounts (password demo1234): log in as rohan, asha or admin (or their emails
+citizen@demo.in, volunteer@demo.in, admin@demo.in).
 You can also sign up new accounts. Data lives in memory and resets when you stop it.
 """
 import base64
@@ -44,13 +45,15 @@ MAX_UPLOAD = 25 * 1024 * 1024
 PASSWORD = "demo1234"
 # email -> claims; stands in for Amazon Cognito
 ACCOUNTS = {
-    "citizen@demo.in": {"sub": "demo-citizen", "email": "citizen@demo.in"},
-    "volunteer@demo.in": {"sub": "demo-volunteer", "email": "volunteer@demo.in"},
-    "admin@demo.in": {"sub": "demo-admin", "email": "admin@demo.in", "cognito:groups": "[admin]"},
+    "citizen@demo.in": {"sub": "demo-citizen", "email": "citizen@demo.in", "cognito:username": "rohan"},
+    "volunteer@demo.in": {"sub": "demo-volunteer", "email": "volunteer@demo.in", "cognito:username": "asha"},
+    "admin@demo.in": {"sub": "demo-admin", "email": "admin@demo.in", "cognito:username": "admin",
+                      "cognito:groups": "[admin]"},
 }
 PASSWORDS = {e: PASSWORD for e in ACCOUNTS}
 PORTALS = [("/public/", public_api), ("/me", citizen_api), ("/citizen/", citizen_api),
            ("/volunteer/", volunteer_api), ("/admin/", admin_api)]
+USERNAME = re.compile(r"^[a-z0-9_.]{3,20}$")
 ROUTE_IDS = re.compile(r"^(/citizen/reports|/volunteer/resources|/volunteer/deliveries|/admin/cases|/admin/volunteers)/([^/]+)(/[a-z]+)?$")
 
 
@@ -140,7 +143,7 @@ def seed():
     cit = ACCOUNTS["citizen@demo.in"]
     call("PUT", "/me", json.dumps({"display_name": "Rohan", "area": "Mansarovar", "pin": "302020"}), cit)
     demo_report(cit, "flyover.jpg", verified=True, text="5 bachche thand me bahar so rahe hain, Mansarovar", pin="302020")
-    meera = {"sub": "demo-meera", "email": "meera@demo.in"}
+    meera = {"sub": "demo-meera", "email": "meera@demo.in", "cognito:username": "meera"}
     ACCOUNTS["meera@demo.in"] = meera
     PASSWORDS["meera@demo.in"] = PASSWORD
     call("PUT", "/me", json.dumps({"display_name": "Meera", "area": "Malviya Nagar", "pin": "302017"}), meera)
@@ -148,7 +151,7 @@ def seed():
     demo_report(meera, "medicine.jpg", text="ek aunty ko tez bukhar hai, dawai chahiye", pin="302021")
     demo_report(cit, "flyover.jpg", text="ek budhe baba ko garam kapde chahiye, Vaishali Nagar", pin="302021")
     # a second volunteer waiting for approval
-    pending = {"sub": "demo-pending", "email": "ravi@demo.in"}
+    pending = {"sub": "demo-pending", "email": "ravi@demo.in", "cognito:username": "ravi"}
     ACCOUNTS["ravi@demo.in"] = pending
     PASSWORDS["ravi@demo.in"] = PASSWORD
     call("PUT", "/me", json.dumps({"display_name": "Ravi", "role": "volunteer", "org": "Ravi Seva Samiti",
@@ -218,17 +221,26 @@ class Handler(SimpleHTTPRequestHandler):
         raw = self.body()
         if path in ("/dev/login", "/dev/signup") and method == "POST":
             data = json.loads(raw or "{}")
-            email = str(data.get("email", "")).strip().lower()
             password = str(data.get("password", ""))
+            taken = {a.get("cognito:username") for a in ACCOUNTS.values()}
             if path == "/dev/signup":
+                email = str(data.get("email", "")).strip().lower()
+                username = str(data.get("username", "")).strip().lower()
+                if not USERNAME.match(username):
+                    return self.send_json(400, {"error": "Username: 3 to 20 letters, numbers, _ or ."})
+                if username in taken:
+                    return self.send_json(400, {"error": "That username is taken. Try another one."})
                 if email in ACCOUNTS:
                     return self.send_json(400, {"error": "An account with this email already exists. Try signing in."})
                 if len(password) < 8:
                     return self.send_json(400, {"error": "Password needs at least 8 characters"})
-                ACCOUNTS[email] = {"sub": "local-" + uuid.uuid4().hex[:8], "email": email}
+                ACCOUNTS[email] = {"sub": "local-" + uuid.uuid4().hex[:8], "email": email, "cognito:username": username}
                 PASSWORDS[email] = password
-            elif PASSWORDS.get(email) != password:
-                return self.send_json(400, {"error": "Wrong email or password."})
+            else:  # like Cognito with an email alias: log in with the username or the email
+                login = str(data.get("login") or data.get("email") or "").strip().lower()
+                email = next((e for e, a in ACCOUNTS.items() if login in (e, a.get("cognito:username"))), "")
+                if not email or PASSWORDS.get(email) != password:
+                    return self.send_json(400, {"error": "Wrong username/email or password."})
             return self.send_json(200, {"token": token_for(email)})
         code, out = call(method, path, raw, claims_from(self.headers.get("Authorization")))
         self.send_json(code, out)
@@ -261,7 +273,7 @@ def main():
         create_proof_bucket(os.environ["PROOF_BUCKET"])
         seed()
         print("Sardi Saathi running on http://localhost:%d  (fake AWS, demo data loaded)" % port)
-        print("Demo logins (password demo1234): citizen@demo.in  volunteer@demo.in  admin@demo.in")
+        print("Demo logins (password demo1234): rohan (neighbour)  asha (volunteer)  admin (coordinator)")
         ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 

@@ -4,12 +4,12 @@ Also hosts /me, which every signed-in user calls first to learn their role.
 """
 from botocore.exceptions import ClientError
 
-from sardi.cases import new_case, public_view
+from sardi.cases import new_cases, public_view
 from sardi.proof import upload_ticket
 from sardi.core import (ApiError, current_user, newest_first, now, pin, query_all, require_role,
                         router, table, text)
 
-PROFILE_FIELDS = ("user_id", "email", "role", "status", "display_name", "area", "pin", "org",
+PROFILE_FIELDS = ("user_id", "username", "email", "role", "status", "display_name", "area", "pin", "org",
                   "phone", "volunteer_request", "created")
 
 
@@ -53,7 +53,9 @@ def update_me(event, body, params):
 
 def report(event, body, params):
     user = require_role(event, "citizen", "volunteer", "admin")
-    return 201, public_view(new_case(body, reporter_id=user["user_id"]))
+    cases = [public_view(c) for c in new_cases(body, reporter_id=user["user_id"])]
+    # the first item's fields at top level (older clients), every item under "items"
+    return 201, dict(cases[0], items=cases)
 
 
 def proof_upload(event, body, params):

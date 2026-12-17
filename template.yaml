@@ -32,7 +32,9 @@ Resources:
     Type: AWS::Cognito::UserPool
     Properties:
       UserPoolName: sardi-saathi-users
-      UsernameAttributes: [email]
+      # People pick a username at sign-up and can log in with it or with their verified email.
+      AliasAttributes: [email]
+      UsernameConfiguration: {CaseSensitive: false}
       AutoVerifiedAttributes: [email]
       Policies:
         PasswordPolicy: {MinimumLength: 8, RequireLowercase: true, RequireNumbers: true,

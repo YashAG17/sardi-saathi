@@ -1,5 +1,6 @@
 // Sign-in for both modes:
-//  - 'cognito': real Amazon Cognito user pool (email + password, email verification code)
+//  - 'cognito': real Amazon Cognito user pool (username + email + password, email verification code;
+//               log in with the username or the verified email)
 //  - 'local'  : the laptop dev server's fake sign-in with demo accounts (no AWS needed)
 import {
   AuthenticationDetails, CognitoUser, CognitoUserAttribute, CognitoUserPool,
@@ -16,8 +17,9 @@ function userPool() {
 function friendly(err) {
   const map = {
     UserNotConfirmedException: 'Please verify your email first. We sent you a code.',
-    NotAuthorizedException: 'Wrong email or password.',
-    UsernameExistsException: 'An account with this email already exists. Try signing in.',
+    NotAuthorizedException: 'Wrong username/email or password.',
+    UsernameExistsException: 'That username is taken. Try another one.',
+    AliasExistsException: 'An account with this email already exists. Try logging in.',
     CodeMismatchException: 'That code is not right. Check your email and try again.',
     ExpiredCodeException: 'That code has expired. Ask for a new one.',
     InvalidPasswordException: 'Password needs at least 8 characters with a number and a lowercase letter.',
@@ -37,41 +39,44 @@ async function localPost(path, body) {
   return data;
 }
 
-export async function signUp(email, password) {
+export const USERNAME_RULE = /^[a-z0-9_.]{3,20}$/;
+
+export async function signUp(username, email, password) {
   if (config.mode === 'local') {
-    const { token } = await localPost('/dev/signup', { email, password });
+    const { token } = await localPost('/dev/signup', { username, email, password });
     localStorage.setItem(LOCAL_KEY, token);
     return { needsCode: false };
   }
   return new Promise((resolve, reject) => {
-    userPool().signUp(email, password, [new CognitoUserAttribute({ Name: 'email', Value: email })], null,
+    userPool().signUp(username, password, [new CognitoUserAttribute({ Name: 'email', Value: email })], null,
       (err) => (err ? reject(friendly(err)) : resolve({ needsCode: true })));
   });
 }
 
-export function confirmSignUp(email, code) {
+export function confirmSignUp(username, code) {
   return new Promise((resolve, reject) => {
-    new CognitoUser({ Username: email, Pool: userPool() })
+    new CognitoUser({ Username: username, Pool: userPool() })
       .confirmRegistration(code.trim(), true, (err) => (err ? reject(friendly(err)) : resolve()));
   });
 }
 
-export function resendCode(email) {
+export function resendCode(username) {
   return new Promise((resolve, reject) => {
-    new CognitoUser({ Username: email, Pool: userPool() })
+    new CognitoUser({ Username: username, Pool: userPool() })
       .resendConfirmationCode((err) => (err ? reject(friendly(err)) : resolve()));
   });
 }
 
-export async function signIn(email, password) {
+/** login = username or verified email. */
+export async function signIn(login, password) {
   if (config.mode === 'local') {
-    const { token } = await localPost('/dev/login', { email, password });
+    const { token } = await localPost('/dev/login', { login, password });
     localStorage.setItem(LOCAL_KEY, token);
     return;
   }
-  const user = new CognitoUser({ Username: email, Pool: userPool() });
+  const user = new CognitoUser({ Username: login, Pool: userPool() });
   return new Promise((resolve, reject) => {
-    user.authenticateUser(new AuthenticationDetails({ Username: email, Password: password }), {
+    user.authenticateUser(new AuthenticationDetails({ Username: login, Password: password }), {
       onSuccess: () => resolve(),
       onFailure: (err) => reject(friendly(err)),
     });

@@ -74,6 +74,18 @@ approved) or fake (the report is closed). This keeps fake requests off the board
 Each portal is its own Lambda with **its own least-privilege IAM role**, so the public endpoint
 physically cannot touch user records and a volunteer function cannot change user roles.
 
+### Several things in one report
+
+A reporter can tick up to 4 tags at once (for example food + warm clothes). Each thing becomes its
+own case, matched, approved and delivered on its own, so a missing item never blocks the rest.
+The cases share one group id and one proof: the coordinator checks the photo once for all of them.
+
+### Usernames and night mode
+
+People pick a username at sign-up and log in with it or their verified email (Cognito username +
+email alias). The site has a Day / Night switch: night is a light-blue winter night with a moon,
+stars, heavier snowfall and a "Shubh raatri" greeting. The choice is remembered on the device.
+
 ### Categories
 
 Seven categories, each with its own unit: food (meals), blankets, warm clothes (sets), medicine
@@ -103,8 +115,8 @@ Citizens never see volunteer IDs.
 ```bash
 pip install -r requirements-dev.txt
 python local/dev_server.py     # http://localhost:8000  demo logins, password demo1234:
-                               # citizen@demo.in  volunteer@demo.in  admin@demo.in
-pytest -q                      # 19 tests
+                               # log in as rohan / asha / admin (password demo1234)
+pytest -q                      # 33 tests
 ```
 
 Frontend development: `cd frontend && npm install && npm run dev` (proxies to the dev server).
@@ -116,7 +128,7 @@ See [docs/DEPLOY_GUIDE.md](docs/DEPLOY_GUIDE.md). In AWS CloudShell:
 ```bash
 sam build && sam deploy --guided
 bash scripts/package_frontend.sh          # writes config.js, makes frontend.zip for Amplify
-bash scripts/make_admin.sh you@example.com
+bash scripts/make_admin.sh your_username
 ```
 
 ## Project layout
