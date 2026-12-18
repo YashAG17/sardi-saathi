@@ -1,20 +1,26 @@
 """CITIZEN portal Lambda (signed in): my profile, report a need, track my reports.
 
-Also hosts /me, which every signed-in user calls first to learn their role.
+Also hosts /me, which every signed-in user calls first to learn their role, and /me/notifications.
 """
+import time
+
+from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from sardi.cases import new_cases, public_view
-from sardi.proof import upload_ticket
+from sardi.proof import avatar_link, check_avatar, upload_ticket
 from sardi.core import (ApiError, current_user, newest_first, now, pin, query_all, require_role,
                         router, table, text)
 
 PROFILE_FIELDS = ("user_id", "username", "email", "role", "status", "display_name", "area", "pin", "org",
-                  "phone", "volunteer_request", "created")
+                  "phone", "volunteer_request", "created", "show_face")
 
 
 def profile(user):
-    return {k: user[k] for k in PROFILE_FIELDS if k in user}
+    out = {k: user[k] for k in PROFILE_FIELDS if k in user}
+    if user.get("avatar_key"):
+        out["avatar_url"] = avatar_link(user["avatar_key"])
+    return out
 
 
 def get_me(event, body, params):
@@ -45,6 +51,12 @@ def update_me(event, body, params):
     elif user["role"] == "volunteer":
         put("org", text(body, "org", 80) or user.get("org", ""))
         put("phone", text(body, "phone", 20) or user.get("phone", ""))
+    if user["role"] == "volunteer" or wants == "volunteer":
+        # the Santa banner: a volunteer may show their own face, only if they say so
+        if "avatar_key" in body:
+            put("avatar_key", check_avatar(user["user_id"], body["avatar_key"]) if body["avatar_key"] else "")
+        if "show_face" in body:
+            put("show_face", bool(body["show_face"]))
     updated = table("users").update_item(
         Key={"user_id": user["user_id"]}, UpdateExpression="SET " + ", ".join(sets),
         ExpressionAttributeNames=names, ExpressionAttributeValues=values, ReturnValues="ALL_NEW")
@@ -59,9 +71,31 @@ def report(event, body, params):
 
 
 def proof_upload(event, body, params):
-    """Step 1 of proof: a 5-minute ticket to upload one photo or video straight to S3."""
+    """Step 1 of proof: a 5-minute ticket to upload one photo or video straight to S3.
+    kind=avatar: a volunteer's own photo for the Santa banner on the home page."""
     user = require_role(event, "citizen", "volunteer", "admin")
-    return 200, upload_ticket(user["user_id"], body.get("content_type"), body.get("size"))
+    kind = "avatar" if body.get("kind") == "avatar" else "proof"
+    if kind == "avatar" and user["role"] != "volunteer":
+        raise ApiError(403, "Only volunteers can add a photo")
+    return 200, upload_ticket(user["user_id"], body.get("content_type"), body.get("size"), kind)
+
+
+def notifications(event, body, params):
+    """The bell in the top bar: newest 30 messages and how many are new since the last look."""
+    user = current_user(event)
+    page = table("notifications").query(KeyConditionExpression=Key("user_id").eq(user["user_id"]),
+                                        ScanIndexForward=False, Limit=30)
+    items = page.get("Items", [])
+    seen = str(user.get("seen_nid") or "")  # message ids sort by time, to the nanosecond
+    return 200, {"items": [dict(i, new=i["nid"] > seen) for i in items],
+                 "unread": sum(1 for i in items if i["nid"] > seen)}
+
+
+def notifications_read(event, body, params):
+    user = current_user(event)
+    table("users").update_item(Key={"user_id": user["user_id"]}, UpdateExpression="SET seen_nid = :t",
+                               ExpressionAttributeValues={":t": "%019d" % time.time_ns()})
+    return 200, {"unread": 0}
 
 
 def my_reports(event, body, params):
@@ -97,4 +131,6 @@ lambda_handler = router({
     "GET /citizen/reports": my_reports,
     "POST /citizen/reports/{id}/cancel": cancel,
     "POST /citizen/proof-upload": proof_upload,
+    "GET /me/notifications": notifications,
+    "POST /me/notifications/read": notifications_read,
 })

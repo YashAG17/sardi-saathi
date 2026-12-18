@@ -22,10 +22,26 @@ export async function api(path, { method = 'GET', body, auth = true } = {}) {
 }
 
 export const STATUS_LABEL = {
-  reported: 'Reported', unmatched: 'Looking for stock', matched: 'Matched', approved: 'On the way',
-  delivered: 'Delivered', cancelled: 'Cancelled', assigned: 'To deliver', pending: 'Pending', active: 'Active',
-  rejected: 'Rejected',
+  reported: 'Reported', unmatched: 'Looking for stock', matched: 'Matched', approved: 'Approved',
+  picked_up: 'Picked up', on_the_way: 'On the way', delivered: 'Delivered', cancelled: 'Cancelled',
+  assigned: 'To pick up', pending: 'Pending', active: 'Active', rejected: 'Rejected',
 };
+/** Statuses where help is already moving (approved and after, not yet delivered). */
+export const MOVING = ['approved', 'picked_up', 'on_the_way'];
+
+/** Straight-line distance in km between two {lat, lng} points (strings or numbers). */
+export function kmBetween(a, b) {
+  if (!a?.lat || !b?.lat) return null;
+  const r = (d) => (Number(d) * Math.PI) / 180;
+  const dLat = r(b.lat - a.lat); const dLng = r(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.sqrt(h));
+}
+
+export function minutesLeft(at) {
+  if (!at) return null;
+  return Math.max(0, Math.round((Number(at) - Date.now() / 1000) / 60));
+}
 
 export function ago(sec) {
   const d = Math.max(0, Date.now() / 1000 - Number(sec || 0));
@@ -39,12 +55,14 @@ export const peopleText = (n) => (Number(n) === 1 ? '1 person' : (Number(n) || '
 
 export const PROOF_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm', 'video/quicktime'];
 
-/** Upload one proof photo/video: get a 5-minute ticket from our API, then send the file straight to S3. */
-export async function uploadProof(file) {
+/** Upload one proof photo/video: get a 5-minute ticket from our API, then send the file straight to S3.
+ *  kind 'avatar': a volunteer's own photo for the Santa banner (photos only, up to 3 MB). */
+export async function uploadProof(file, kind = 'proof') {
+  if (kind === 'avatar' && !file.type.startsWith('image/')) throw new Error('Please choose a photo');
   if (!PROOF_TYPES.includes(file.type)) throw new Error('Use a photo (JPG, PNG, WebP) or a video (MP4, WebM, MOV)');
-  const limit = file.type.startsWith('video/') ? 25 : 8;
+  const limit = kind === 'avatar' ? 3 : file.type.startsWith('video/') ? 25 : 8;
   if (file.size > limit * 1024 * 1024) throw new Error(`Too big: ${file.type.startsWith('video/') ? 'videos' : 'photos'} up to ${limit} MB`);
-  const ticket = await api('/citizen/proof-upload', { method: 'POST', body: { content_type: file.type, size: file.size } });
+  const ticket = await api('/citizen/proof-upload', { method: 'POST', body: { content_type: file.type, size: file.size, kind } });
   const form = new FormData();
   Object.entries(ticket.fields).forEach(([k, v]) => form.append(k, v));
   form.append('file', file); // S3 needs the file last

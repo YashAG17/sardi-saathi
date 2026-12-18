@@ -17,10 +17,11 @@ Open **http://localhost:8000**. Log in with a demo account (password `demo1234`)
 | Account | What you can try |
 |---|---|
 | `rohan` (citizen@demo.in) | Report one or several needs with a photo/video, follow them, cancel |
-| `asha` (volunteer@demo.in) | Change stock on the shelf (food, blankets, medicine...), pause stock, mark deliveries delivered |
+| `asha` (volunteer@demo.in) | Change stock, move a delivery Picked up → On my way → Delivered, upload a Santa photo (Account) |
+| `kabir` (volunteer) | Second volunteer with warm clothes and food |
 | `admin` (admin@demo.in) | Check proof, approve matches, verify the waiting volunteer "Ravi", see everything |
 
-Stop with Ctrl+C. Data resets on every restart. Run the tests with `py -m pytest -q` (33 pass).
+Stop with Ctrl+C. Data resets on every restart. Run the tests with `py -m pytest -q` (41 pass).
 
 **Changing the design?** Install Node.js LTS, then in `frontend\`: `npm install`, then
 `npm run build`, and restart the dev server. (`npm run dev` gives live reload on port 5173
@@ -95,24 +96,20 @@ Open the `https://main.xxxx.amplifyapp.com` link.
 4. As the volunteer, add stock: pick a category tag, e.g. Food, 40 meals, "Demo Kitchen", Malviya Nagar, 302017.
    Add a second line, e.g. Blankets, 20, same PIN.
 
-### 6. The demo story (for your video)
-1. Home page, logged out: scroll to "Pin a need". It says **Log in to pin a need**: no fake anonymous requests.
-2. Log in as the citizen (with the username). Tick **Food** and **Warm clothes**, write
-   "teen log thand me hain, khana aur garam kapde chahiye" + 302017: one report, two matched items.
-   Or report "station ke bahar 6 log bhookhe hain" + 302017 without picking a tag,
-   and add a photo (on a phone the button opens the camera). The receipt shows **Bedrock** chose Food,
-   6 meals, and the match. The photo went straight to a private **S3** bucket.
-3. Admin: the note says "Proof not checked" and the stamp is locked. Press **Check proof**, look at
-   the photo, press **Looks genuine**. Now press the **Approve & send** stamp. Stock drops, a delivery is created.
-4. Volunteer: the delivery appears. **Mark delivered**.
-5. Citizen: the timeline shows Reported, Matched, On the way, Delivered.
-6. **No-oversell moment:** volunteer sets a shelf line to 5 blankets. Send two blanket reports of 3 people.
-   Approve the first, approve the second: "Not enough blankets left". Stock stays at 2, never -1.
-   Then **Look for stock again** finds other stock. Bonus: on a wrongly tagged note, use **Wrong kind?**
-   to switch it (e.g. to Medicine) and watch it re-match. Explain: one DynamoDB transaction checks and updates together.
-7. Bonus: mark one report **Looks fake**: it closes and the citizen sees why.
-8. Press **Night** in the top bar: the site turns into a winter night (good for the video intro).
-9. Show Cognito users, DynamoDB tables, the S3 proof bucket and the 4 Lambdas in the console for 10 seconds.
+### 6. The demo story (for your video, under 3 minutes)
+1. **Home page:** the cold-wave strip (tonight's low from Open-Meteo), the live "people helped"
+   counter and the Santa parade. "Every Santa is a real delivery."
+2. **Citizen (rohan):** tick **Food** and **Blankets**, set how many of each, 6 people, area + PIN 302017,
+   add a photo. The receipt shows the match. Point at the 🔔: "Your report is on the board".
+3. **Admin:** on a cold night warmth items come first. **Check proof → Looks genuine → Approve & send**.
+   Stock drops in one DynamoDB transaction.
+4. **Volunteer (asha):** Picked up → On my way (pick 15 min) → the citizen's page shows the rider on the
+   road and the ETA, and the 🔔 says "Asha is on the way". Then **Delivered**.
+5. **Home page again:** the counter goes up and a new Santa (with Asha's face if she chose it) joins the parade.
+6. **No-oversell moment:** shelf of 5 blankets, two reports of 3: the second approve says
+   "Not enough blankets left". Stock never goes below zero.
+7. Press **Night** for the intro or outro shot.
+8. 10 seconds of the AWS console: Cognito users, the 5 DynamoDB tables, S3 bucket, 4 Lambdas.
 
 ### When something breaks
 | You see | Fix |

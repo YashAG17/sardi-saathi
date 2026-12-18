@@ -3,6 +3,7 @@ import json
 import os
 import re
 import time
+import uuid
 from decimal import Decimal
 
 import boto3
@@ -19,8 +20,9 @@ def ddb():
 
 
 def table(kind):
-    """kind is one of: users, cases, resources, deliveries."""
-    defaults = {"users": "Users", "cases": "Cases", "resources": "Resources", "deliveries": "Deliveries"}
+    """kind is one of: users, cases, resources, deliveries, notifications."""
+    defaults = {"users": "Users", "cases": "Cases", "resources": "Resources", "deliveries": "Deliveries",
+                "notifications": "Notifications"}
     return ddb().Table(os.environ.get("TABLE_" + kind.upper(), defaults[kind]))
 
 
@@ -112,6 +114,51 @@ def newest_first(items, field="created"):
 def cancellation_codes(error):
     """For a failed DynamoDB transaction: which items failed their condition."""
     return [r.get("Code") for r in error.response.get("CancellationReasons", [])]
+
+
+def coord(value, low, high):
+    """Optional map coordinate from the browser ("Use my location"). Stored as text: DynamoDB has no floats."""
+    if value in (None, ""):
+        return ""
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        raise ApiError(400, "Location must be a number")
+    if not low <= f <= high:
+        raise ApiError(400, "Location is out of range")
+    return "%.5f" % f
+
+
+def location(body):
+    lat, lng = coord(body.get("lat"), -90, 90), coord(body.get("lng"), -180, 180)
+    return (lat, lng) if lat and lng else ("", "")
+
+
+# ------------------------------------------------------------------ notifications
+
+def notify(user_id, title, body="", case_id=""):
+    """Put a message in someone's inbox (the bell in the top bar). Never breaks the main action."""
+    if not user_id:
+        return
+    t = now()
+    try:
+        table("notifications").put_item(Item={
+            "user_id": user_id, "nid": "%019d#%s" % (time.time_ns(), uuid.uuid4().hex[:6]), "at": t,
+            "title": str(title)[:120], "body": str(body)[:300], "case_id": case_id or ""})
+    except Exception as e:  # notifications are a courtesy; the real state lives in the case
+        print("notify failed", user_id, repr(e))
+
+
+def notify_admins(title, body="", case_id=""):
+    try:
+        admins = scan_all(table("users"), ProjectionExpression="user_id, #r",
+                          ExpressionAttributeNames={"#r": "role"})
+    except Exception as e:
+        print("notify_admins failed", repr(e))
+        return
+    for a in admins:
+        if a.get("role") == "admin":
+            notify(a["user_id"], title, body, case_id)
 
 
 # ------------------------------------------------------------------ auth

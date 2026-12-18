@@ -18,6 +18,8 @@ TYPES = {
     "video/mp4": ("mp4", 25), "video/webm": ("webm", 25), "video/quicktime": ("mov", 25),
 }
 MAX_FILES = 3
+AVATAR_TYPES = ("image/jpeg", "image/png", "image/webp")
+AVATAR_MB = 3
 _s3 = None
 
 
@@ -41,17 +43,24 @@ def local():
     return os.environ.get("LOCAL_UPLOADS") == "1"
 
 
-def upload_ticket(user_id, content_type, size):
-    if content_type not in TYPES:
+def upload_ticket(user_id, content_type, size, kind="proof"):
+    """kind "proof": report evidence (private). kind "avatar": a volunteer's own face for the Santa banner."""
+    if kind == "avatar":
+        if content_type not in AVATAR_TYPES:
+            raise ApiError(400, "Please use a photo (JPG, PNG or WebP)")
+    elif content_type not in TYPES:
         raise ApiError(400, "Please attach a photo (JPG, PNG, WebP) or a video (MP4, WebM, MOV)")
     ext, max_mb = TYPES[content_type]
+    if kind == "avatar":
+        max_mb = AVATAR_MB
     try:
         size = int(size)
     except (TypeError, ValueError):
         raise ApiError(400, "File size missing")
     if size <= 0 or size > max_mb * 1024 * 1024:
-        raise ApiError(400, "That file is too big. Photos up to 8 MB, videos up to 25 MB.")
-    key = "proofs/%s/%s.%s" % (user_id, uuid.uuid4(), ext)
+        raise ApiError(400, "That photo is too big (up to 3 MB)." if kind == "avatar"
+                       else "That file is too big. Photos up to 8 MB, videos up to 25 MB.")
+    key = "%s/%s/%s.%s" % ("avatars" if kind == "avatar" else "proofs", user_id, uuid.uuid4(), ext)
     if local():
         return {"key": key, "url": "/api/dev/upload", "fields": {"key": key, "Content-Type": content_type}}
     post = s3().generate_presigned_post(
@@ -80,6 +89,28 @@ def attach(user_id, keys):
             raise ApiError(400, "Proof must be a photo or a video")
         out.append({"key": key, "type": ctype})
     return out
+
+
+def check_avatar(user_id, key):
+    """The volunteer's own photo really was uploaded by them."""
+    if not isinstance(key, str) or not key.startswith("avatars/%s/" % user_id) or ".." in key:
+        raise ApiError(400, "That photo does not belong to you")
+    try:
+        head = s3().head_object(Bucket=bucket(), Key=key)
+    except ClientError:
+        raise ApiError(400, "The photo did not finish uploading. Please try again.")
+    if head.get("ContentType", "") not in AVATAR_TYPES:
+        raise ApiError(400, "That is not a photo")
+    return key
+
+
+def avatar_link(key, ttl=3600):
+    """Link to a volunteer photo that they chose to show on the home page."""
+    if not key or not str(key).startswith("avatars/"):
+        return ""
+    if local():
+        return "/api/dev/proof?key=" + key
+    return s3().generate_presigned_url("get_object", Params={"Bucket": bucket(), "Key": key}, ExpiresIn=ttl)
 
 
 def view_links(proofs):

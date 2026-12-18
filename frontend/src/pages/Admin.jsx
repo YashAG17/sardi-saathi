@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PinnedNote, RouteLine, SplitFlap, Stamp, StockStack, TagLabel } from '../components/Craft';
 import { Empty, Loading, Pill } from '../components/UI';
-import { ago, api } from '../lib/api';
+import { MOVING, ago, api, peopleText } from '../lib/api';
+import { WeatherAlert } from '../components/Live';
+import { WARMTH_FIRST, isColdNight, useWeather } from '../lib/weather';
 import { CATEGORIES, catOf, qtyText } from '../lib/categories';
 import { useToast } from '../lib/toast';
 
@@ -61,7 +63,7 @@ function ProofViewer({ c, onClose, onAct }) {
   );
 }
 
-function CaseNote({ c, i, onAct, working }) {
+function CaseNote({ c, i, onAct, working, warmthFirst }) {
   const [stamped, setStamped] = useState(false);
   const [fixing, setFixing] = useState(false);
   const [viewing, setViewing] = useState(false);
@@ -71,7 +73,10 @@ function CaseNote({ c, i, onAct, working }) {
     <PinnedNote tilt={[-1.4, 1, -0.6, 1.6][i % 4]} color={PAPERS[i % PAPERS.length]} pin={catOf(c.need).color} className={'case-note ' + c.status}>
       <div className="note-top"><TagLabel need={c.need} /><Pill status={c.status} /></div>
       <p className="hand big-hand">“{c.text}”</p>
-      <p className="meta"><b>{qtyText(c.quantity || c.people, c.need)}</b> · {c.area || 'area?'} · {c.pin || 'no PIN'} · {ago(c.created)}</p>
+      {warmthFirst && <p className="warm-first">❄ cold night: send this first</p>}
+      <p className="meta"><b>{qtyText(c.quantity || c.people, c.need)}</b> for {peopleText(c.people)} · {c.area || 'area?'} · {c.pin || 'no PIN'} · {ago(c.created)}</p>
+      {c.contact && <p className="meta">📞 <a href={'tel:' + c.contact.replace(/\s/g, '')}>{c.contact}</a> (reporter){c.lat && <> · <a href={`https://www.openstreetmap.org/?mlat=${c.lat}&mlon=${c.lng}#map=17/${c.lat}/${c.lng}`} target="_blank" rel="noreferrer">exact spot</a></>}</p>}
+      {c.volunteer_name && MOVING.includes(c.status) && <p className="meta">🛵 {c.volunteer_name} · {c.status.replace(/_/g, ' ')}</p>}
       {(c.group_cases || []).length > 1 && <p className="meta group-line">🔗 one of {c.group_cases.length} things in the same report · one proof check covers all</p>}
       <p className="meta">signed-in neighbour · read by {c.parsed_by === 'bedrock' ? 'Bedrock' : 'keywords'}</p>
       <button type="button" className={'proof-chip ' + (c.proof_status || 'pending')} onClick={() => setViewing(true)}>
@@ -110,6 +115,8 @@ export default function Admin() {
   const [filter, setFilter] = useState('open');
   const [data, setData] = useState({});
   const [working, setWorking] = useState(null);
+  const weather = useWeather();
+  const cold = isColdNight(weather);
 
   const load = useCallback(async () => {
     try {
@@ -136,8 +143,11 @@ export default function Admin() {
   if (!o) return <div className="wrap page"><Loading text="Opening the coordinator desk…" /></div>;
   const by = o.cases_by_status || {};
   const open = (c) => ['matched', 'unmatched'].includes(c.status);
+  const warm = (c) => cold && open(c) && WARMTH_FIRST.includes(c.need);
   const cases = (data.cases || []).filter((c) => filter === 'all' || (filter === 'open' ? open(c)
-    : filter === 'proof' ? open(c) && c.proof_status === 'pending' : c.status === filter));
+    : filter === 'proof' ? open(c) && c.proof_status === 'pending'
+      : filter === 'approved' ? MOVING.includes(c.status) : c.status === filter))
+    .sort((a, b) => (warm(b) ? 1 : 0) - (warm(a) ? 1 : 0)); // on a cold night, warmth goes to the top
   const pending = (data.volunteers || []).filter((v) => v.status === 'pending' && v.role === 'volunteer');
   const byCat = {};
   (data.stock || []).forEach((r) => { if (r.active) byCat[r.category] = (byCat[r.category] || 0) + Number(r.quantity); });
@@ -149,9 +159,11 @@ export default function Admin() {
         <button className="btn btn-line" onClick={load}>Refresh</button>
       </header>
 
+      <WeatherAlert compact forWho="admin" />
+
       <div className="station compact">
         <div className="station-rows six">
-          {[['Ready to stamp', by.matched], ['No stock yet', by.unmatched], ['On the way', by.approved],
+          {[['Ready to stamp', by.matched], ['No stock yet', by.unmatched], ['On the way', MOVING.reduce((n, k) => n + (by[k] || 0), 0)],
             ['People helped', o.people_helped], ['Proof to check', o.proof_to_check], ['Volunteers to check', o.volunteers_pending]].map(([l, v]) => (
             <div className="station-row" key={l}><span>{l}</span><SplitFlap value={v || 0} digits={2} /></div>
           ))}
@@ -177,7 +189,7 @@ export default function Admin() {
           <>
             <div className="filters">{FILTERS.map(([k, l]) => <button key={k} className={'filter' + (filter === k ? ' on' : '')} onClick={() => setFilter(k)}>{l}</button>)}</div>
             {cases.length === 0 ? <Empty title="Nothing pinned here">No requests with this status.</Empty> : (
-              <div className="corkboard">{cases.map((c, i) => <CaseNote key={c.case_id} c={c} i={i} onAct={act} working={working === c.case_id} />)}</div>
+              <div className="corkboard">{cases.map((c, i) => <CaseNote key={c.case_id} c={c} i={i} onAct={act} working={working === c.case_id} warmthFirst={warm(c)} />)}</div>
             )}
           </>
         )}
@@ -221,7 +233,7 @@ export default function Admin() {
             {(data.deliveries || []).length === 0 && <Empty title="No deliveries yet">Approve a request to create one.</Empty>}
             {(data.deliveries || []).map((d) => (
               <li key={d.delivery_id}>
-                <span><TagLabel need={d.need} /> {qtyText(d.quantity, d.need)} → {d.area || '?'} {d.pin} <small className="muted">from {d.resource_name}</small></span>
+                <span><TagLabel need={d.need} /> {qtyText(d.quantity, d.need)} → {d.area || '?'} {d.pin} <small className="muted">by {d.volunteer_name || 'volunteer'} from {d.resource_name}</small></span>
                 <span><Pill status={d.status} /> <small className="muted">{ago(d.delivered_at || d.created)}</small></span>
               </li>
             ))}

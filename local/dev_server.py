@@ -5,7 +5,7 @@
     open http://localhost:8000
 
 It runs the exact same four portal Lambdas that run on AWS. Sign-in is faked with demo
-accounts (password demo1234): log in as rohan, asha or admin (or their emails
+accounts (password demo1234): log in as rohan, asha, kabir or admin (or their emails
 citizen@demo.in, volunteer@demo.in, admin@demo.in).
 You can also sign up new accounts. Data lives in memory and resets when you stop it.
 """
@@ -122,6 +122,24 @@ def demo_report(claims, photo, verified=False, **body):
     return case
 
 
+def deliver(case_id, vol, steps=("picked_up", "on_the_way", "delivered"), eta=None, trail=()):
+    """Seed helper: a coordinator approves, then the volunteer moves the delivery along."""
+    _, out = call("POST", "/admin/cases/%s/approve" % case_id, claims=ACCOUNTS["admin@demo.in"])
+    did = out.get("delivery_id")
+    for step in steps:
+        if step == "delivered":
+            call("POST", "/volunteer/deliveries/%s/delivered" % did, claims=vol)
+        else:
+            body = {"status": step}
+            if step == "on_the_way" and eta:
+                body["eta_minutes"] = eta
+            call("POST", "/volunteer/deliveries/%s/status" % did, json.dumps(body), vol)
+            if step == "on_the_way":
+                for lat, lng in trail:
+                    call("POST", "/volunteer/deliveries/%s/location" % did, json.dumps({"lat": lat, "lng": lng}), vol)
+    return did
+
+
 def seed():
     """Demo data: an approved volunteer with stock in every category, and reports with proof photos."""
     vol = ACCOUNTS["volunteer@demo.in"]
@@ -140,22 +158,57 @@ def seed():
     for name, area, pin, cat, n, kind in stock:
         call("POST", "/volunteer/resources", json.dumps({"name": name, "area": area, "pin": pin, "category": cat,
                                                          "quantity": n, "type": kind}), vol)
+    # a second verified volunteer, so the Santa banner has more than one face
+    kabir = {"sub": "demo-kabir", "email": "kabir@demo.in", "cognito:username": "kabir"}
+    ACCOUNTS["kabir@demo.in"] = kabir
+    PASSWORDS["kabir@demo.in"] = PASSWORD
+    call("PUT", "/me", json.dumps({"display_name": "Kabir", "role": "volunteer", "org": "Pink City Rotaract",
+                                   "phone": "91000 00000", "area": "Mansarovar", "pin": "302020"}), kabir)
+    call("POST", "/admin/volunteers/demo-kabir/approve", claims=ACCOUNTS["admin@demo.in"])
+    call("PUT", "/me", json.dumps({"display_name": "Kabir", "area": "Mansarovar", "pin": "302020",
+                                   "show_face": True}), kabir)  # Kabir chose to appear by name
+    for name, cat, n in [("Rotaract van", "warm_clothes", 30), ("Rotaract van", "food", 50)]:
+        call("POST", "/volunteer/resources", json.dumps({"name": name, "area": "Mansarovar", "pin": "302020",
+                                                         "category": cat, "quantity": n, "type": "ngo"}), kabir)
     cit = ACCOUNTS["citizen@demo.in"]
     call("PUT", "/me", json.dumps({"display_name": "Rohan", "area": "Mansarovar", "pin": "302020"}), cit)
-    demo_report(cit, "flyover.jpg", verified=True, text="5 bachche thand me bahar so rahe hain, Mansarovar", pin="302020")
+    # finished deliveries (they appear as Santas on the home page)
+    done = demo_report(cit, "flyover.jpg", verified=True, text="5 bachche thand me bahar so rahe hain",
+                       area="Mansarovar flyover", pin="302020", people=5,
+                       items=[{"category": "blankets", "quantity": 5}, {"category": "food", "quantity": 5}])
+    for item in done["items"]:
+        deliver(item["case_id"], vol if item["need"] == "blankets" else kabir)
+    old = demo_report(cit, "flyover.jpg", verified=True, text="ek budhe baba ko sweater chahiye",
+                      area="Mansarovar sector 7", pin="302020", people=1,
+                      items=[{"category": "warm_clothes", "quantity": 2}])
+    deliver(old["case_id"], kabir)
+    # one on the way right now, with a live location trail (Rohan can watch it on "My reports")
+    live = demo_report(cit, "station.jpg", verified=True, text="teen log thand me hain, khana aur kambal chahiye",
+                       area="Malviya Nagar, near Gaurav Tower", pin="302017", people=3, contact="98290 00000",
+                       lat="26.8530", lng="75.8120",
+                       items=[{"category": "blankets", "quantity": 3}, {"category": "food", "quantity": 3}])
+    blankets = next(i for i in live["items"] if i["need"] == "blankets")
     meera = {"sub": "demo-meera", "email": "meera@demo.in", "cognito:username": "meera"}
     ACCOUNTS["meera@demo.in"] = meera
     PASSWORDS["meera@demo.in"] = PASSWORD
     call("PUT", "/me", json.dumps({"display_name": "Meera", "area": "Malviya Nagar", "pin": "302017"}), meera)
-    demo_report(meera, "station.jpg", text="station ke bahar 6 log bhookhe hain", pin="302017", category="food")
-    demo_report(meera, "medicine.jpg", text="ek aunty ko tez bukhar hai, dawai chahiye", pin="302021")
-    demo_report(cit, "flyover.jpg", text="ek budhe baba ko garam kapde chahiye, Vaishali Nagar", pin="302021")
+    demo_report(meera, "station.jpg", text="station ke bahar 6 log bhookhe hain", pin="302017", people=6,
+                area="Gandhinagar station", items=[{"category": "food", "quantity": 6}])
+    demo_report(meera, "medicine.jpg", text="ek aunty ko tez bukhar hai, dawai chahiye", pin="302021", people=1,
+                area="Vaishali Nagar", items=[{"category": "medicine", "quantity": 1}])
+    demo_report(cit, "flyover.jpg", text="ek budhe baba ko garam kapde chahiye, Vaishali Nagar", pin="302021",
+                people=1, items=[{"category": "warm_clothes", "quantity": 1}])
     # a second volunteer waiting for approval
     pending = {"sub": "demo-pending", "email": "ravi@demo.in", "cognito:username": "ravi"}
     ACCOUNTS["ravi@demo.in"] = pending
     PASSWORDS["ravi@demo.in"] = PASSWORD
     call("PUT", "/me", json.dumps({"display_name": "Ravi", "role": "volunteer", "org": "Ravi Seva Samiti",
                                    "phone": "98000 00000", "area": "C-Scheme", "pin": "302001"}), pending)
+    for account in list(ACCOUNTS.values()):  # old seed messages count as read...
+        call("POST", "/me/notifications/read", claims=account)
+    # ...so the bell shows what is happening right now: Asha is on her way to Rohan's report
+    deliver(blankets["case_id"], vol, steps=("picked_up", "on_the_way"), eta=12,
+            trail=[("26.8712", "75.7905"), ("26.8655", "75.7990"), ("26.8601", "75.8050")])
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -192,7 +245,7 @@ class Handler(SimpleHTTPRequestHandler):
         key = parts["key"].get_content().strip() if "key" in parts else ""
         ctype = parts["Content-Type"].get_content().strip() if "Content-Type" in parts else ""
         data = parts["file"].get_payload(decode=True) if "file" in parts else b""
-        if not key.startswith("proofs/%s/" % claims["sub"]) or not data:
+        if not key.startswith(("proofs/%s/" % claims["sub"], "avatars/%s/" % claims["sub"])) or not data:
             return self.send_json(403, {"error": "Upload refused"})
         boto3.client("s3").put_object(Bucket=os.environ["PROOF_BUCKET"], Key=key, Body=data, ContentType=ctype)
         self.send_response(204)
@@ -273,7 +326,7 @@ def main():
         create_proof_bucket(os.environ["PROOF_BUCKET"])
         seed()
         print("Sardi Saathi running on http://localhost:%d  (fake AWS, demo data loaded)" % port)
-        print("Demo logins (password demo1234): rohan (neighbour)  asha (volunteer)  admin (coordinator)")
+        print("Demo logins (password demo1234): rohan (neighbour)  asha, kabir (volunteers)  admin (coordinator)")
         ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 

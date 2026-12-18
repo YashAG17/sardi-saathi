@@ -154,7 +154,7 @@ export function Stamp({ text, color = '#b4442f', show }) {
 }
 
 /* ---------- Status as a little railway line: stations the request passes through */
-const STOPS = [['reported', 'Reported'], ['matched', 'Matched'], ['approved', 'On the way'], ['delivered', 'Delivered']];
+const STOPS = [['reported', 'Reported'], ['approved', 'Approved'], ['picked_up', 'Picked up'], ['on_the_way', 'On the way'], ['delivered', 'Delivered']];
 export function RouteLine({ history = [], status }) {
   if (status === 'cancelled') return <div className="route cancelled">Cancelled by reporter</div>;
   if (status === 'rejected') return <div className="route cancelled">Closed: the coordinator could not confirm the proof</div>;

@@ -31,3 +31,9 @@ def label(key):
 
 def unit(key):
     return CATEGORIES.get(key, {}).get("unit", "items")
+
+
+def amount(n, key):
+    """'3 blankets', '1 blanket', '1 set'."""
+    u = unit(key)
+    return "%s %s" % (n, u[:-1] if str(n) == "1" and u.endswith("s") else u)

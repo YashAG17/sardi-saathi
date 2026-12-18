@@ -3,7 +3,7 @@ Transform: AWS::Serverless-2016-10-31
 Description: >
   Sardi Saathi - winter relief (food, blankets, clothes, medicine, shelter...) with three portals (citizen, volunteer, admin).
   Cognito (sign-in) + API Gateway HTTP API (JWT auth) + 4 Lambdas (one per portal)
-  + 4 DynamoDB tables (on-demand) + Amazon Bedrock. Pay-per-use, nothing runs idle.
+  + 5 DynamoDB tables (on-demand) + S3 (proof photos) + Amazon Bedrock. Pay-per-use, nothing runs idle.
 
 Parameters:
   ModelId:
@@ -23,6 +23,7 @@ Globals:
         TABLE_CASES: !Ref CasesTable
         TABLE_RESOURCES: !Ref ResourcesTable
         TABLE_DELIVERIES: !Ref DeliveriesTable
+        TABLE_NOTIFICATIONS: !Ref NotificationsTable
         MODEL_ID: !Ref ModelId
         PROOF_BUCKET: !Ref ProofBucket
 
@@ -115,6 +116,16 @@ Resources:
           KeySchema: [{AttributeName: volunteer_id, KeyType: HASH}, {AttributeName: created, KeyType: RANGE}]
           Projection: {ProjectionType: ALL}
 
+  # Each person's inbox (the bell in the top bar): approved, picked up, on the way, delivered...
+  NotificationsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: user_id, AttributeType: S}
+        - {AttributeName: nid, AttributeType: S}
+      KeySchema: [{AttributeName: user_id, KeyType: HASH}, {AttributeName: nid, KeyType: RANGE}]
+
   # ------------------------------------------------------------ API (one HTTP API, JWT-protected)
   SardiApi:
     Type: AWS::Serverless::HttpApi
@@ -135,7 +146,8 @@ Resources:
 
   # ------------------------------------------------------------ proof photos / videos
   # Private bucket. The browser uploads straight to it with a short-lived presigned POST,
-  # only coordinators get (10-minute) links to look, and every file is deleted after 30 days.
+  # only coordinators get (10-minute) links to look, and every proof file is deleted after 30 days.
+  # avatars/ holds volunteers' own photos for the Santa banner (shown only if they tick "show my face").
   ProofBucket:
     Type: AWS::S3::Bucket
     Properties:
@@ -148,7 +160,7 @@ Resources:
       BucketEncryption:
         ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]
       LifecycleConfiguration:
-        Rules: [{Id: delete-proof-after-30-days, Status: Enabled, ExpirationInDays: 30}]
+        Rules: [{Id: delete-proof-after-30-days, Status: Enabled, Prefix: proofs/, ExpirationInDays: 30}]
       CorsConfiguration:
         CorsRules:
           - AllowedOrigins: ["*"]
@@ -178,6 +190,12 @@ Resources:
       Policies:
         - DynamoDBReadPolicy: {TableName: !Ref CasesTable}
         - DynamoDBReadPolicy: {TableName: !Ref ResourcesTable}
+        - DynamoDBReadPolicy: {TableName: !Ref DeliveriesTable}
+        - DynamoDBReadPolicy: {TableName: !Ref UsersTable}
+        - Statement:
+            - Effect: Allow
+              Action: [s3:GetObject]
+              Resource: !Sub ${ProofBucket.Arn}/avatars/*
       Events:
         # Reporting needs a login now (citizen portal). Only the live numbers stay public.
         Stats: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /public/stats, Method: GET, Auth: {Authorizer: NONE}}}
@@ -191,10 +209,11 @@ Resources:
         - DynamoDBCrudPolicy: {TableName: !Ref UsersTable}
         - DynamoDBCrudPolicy: {TableName: !Ref CasesTable}
         - DynamoDBReadPolicy: {TableName: !Ref ResourcesTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref NotificationsTable}
         - Statement:
             - Effect: Allow
               Action: [s3:PutObject, s3:GetObject]
-              Resource: !Sub ${ProofBucket.Arn}/proofs/*
+              Resource: [!Sub "${ProofBucket.Arn}/proofs/*", !Sub "${ProofBucket.Arn}/avatars/*"]
             - Effect: Allow
               Action: [bedrock:InvokeModel]
               Resource:
@@ -207,6 +226,8 @@ Resources:
         MyReports: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /citizen/reports, Method: GET}}
         Cancel: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/citizen/reports/{id}/cancel", Method: POST}}
         ProofUpload: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /citizen/proof-upload, Method: POST}}
+        Inbox: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /me/notifications, Method: GET}}
+        InboxRead: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /me/notifications/read, Method: POST}}
 
   VolunteerFunction:
     Type: AWS::Serverless::Function
@@ -218,12 +239,15 @@ Resources:
         - DynamoDBCrudPolicy: {TableName: !Ref ResourcesTable}
         - DynamoDBCrudPolicy: {TableName: !Ref DeliveriesTable}
         - DynamoDBCrudPolicy: {TableName: !Ref CasesTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref NotificationsTable}
       Events:
         MyStock: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /volunteer/resources, Method: GET}}
         AddStock: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /volunteer/resources, Method: POST}}
         EditStock: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/volunteer/resources/{id}", Method: PUT}}
         MyDeliveries: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /volunteer/deliveries, Method: GET}}
         Delivered: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/volunteer/deliveries/{id}/delivered", Method: POST}}
+        Step: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/volunteer/deliveries/{id}/status", Method: POST}}
+        Location: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/volunteer/deliveries/{id}/location", Method: POST}}
 
   AdminFunction:
     Type: AWS::Serverless::Function
@@ -235,6 +259,7 @@ Resources:
         - DynamoDBCrudPolicy: {TableName: !Ref CasesTable}
         - DynamoDBCrudPolicy: {TableName: !Ref ResourcesTable}
         - DynamoDBCrudPolicy: {TableName: !Ref DeliveriesTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref NotificationsTable}
         - Statement:
             - Effect: Allow
               Action: [s3:GetObject]

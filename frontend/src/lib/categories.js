@@ -10,4 +10,7 @@ export const CATEGORIES = [
 ];
 export const CAT = Object.fromEntries(CATEGORIES.map((c) => [c.key, c]));
 export const catOf = (key) => CAT[key] || { key: 'other', label: 'Other', unit: 'items', color: '#6b7280' };
-export const qtyText = (n, key) => `${n} ${catOf(key).unit}`;
+export const qtyText = (n, key) => {
+  const unit = catOf(key).unit;
+  return `${n} ${Number(n) === 1 && unit.endsWith('s') ? unit.slice(0, -1) : unit}`; // 1 set, 3 sets
+};

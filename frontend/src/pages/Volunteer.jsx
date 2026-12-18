@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Barcode, Stamp, StockStack, TagLabel, TagPicker } from '../components/Craft';
+import { WeatherAlert } from '../components/Live';
 import { Empty, Field, Loading, useBusy } from '../components/UI';
-import { ago, api } from '../lib/api';
+import { STATUS_LABEL, ago, api, peopleText } from '../lib/api';
 import { catOf, qtyText } from '../lib/categories';
 import { useSession } from '../lib/session';
 import { useToast } from '../lib/toast';
@@ -49,28 +50,82 @@ function Crate({ r, onChange }) {
   );
 }
 
+const ETAS = [10, 20, 30, 45, 60];
+
+/** While on the way, send the phone's position every ~20 s so the reporter can watch it come. */
+function useLiveLocation(deliveryId, on) {
+  const [state, setState] = useState('off'); // off | asking | live | denied
+  useEffect(() => {
+    if (!on || !navigator.geolocation) { setState(on ? 'denied' : 'off'); return undefined; }
+    setState('asking');
+    let last = 0;
+    const id = navigator.geolocation.watchPosition((p) => {
+      setState('live');
+      if (Date.now() - last < 20000) return;
+      last = Date.now();
+      api(`/volunteer/deliveries/${deliveryId}/location`, { method: 'POST', body: { lat: p.coords.latitude, lng: p.coords.longitude } }).catch(() => {});
+    }, () => setState('denied'), { enableHighAccuracy: true, maximumAge: 15000 });
+    return () => navigator.geolocation.clearWatch(id);
+  }, [deliveryId, on]);
+  return state;
+}
+
 function Slip({ d, onDone }) {
   const toast = useToast();
-  const [done, setDone] = useState(false);
-  const deliver = async () => {
+  const [busy, run] = useBusy();
+  const [status, setStatus] = useState(d.status);
+  const [eta, setEta] = useState(20);
+  const [share, setShare] = useState(d.status === 'on_the_way');
+  const live = useLiveLocation(d.delivery_id, share && status === 'on_the_way');
+  const step = (next) => run(async () => {
     try {
-      await api(`/volunteer/deliveries/${d.delivery_id}/delivered`, { method: 'POST' });
-      setDone(true); toast('Marked delivered. Thank you!');
-      setTimeout(onDone, 1200);
+      if (next === 'delivered') {
+        await api(`/volunteer/deliveries/${d.delivery_id}/delivered`, { method: 'POST' });
+        setStatus('delivered'); setShare(false); toast('Delivered. Thank you, Santa!');
+        setTimeout(onDone, 1400);
+      } else {
+        await api(`/volunteer/deliveries/${d.delivery_id}/status`, { method: 'POST', body: { status: next, ...(next === 'on_the_way' ? { eta_minutes: eta } : {}) } });
+        setStatus(next);
+        if (next === 'on_the_way') setShare(true);
+        toast(next === 'picked_up' ? 'Picked up. The reporter can see it.' : 'On your way. The reporter gets your arrival time.');
+      }
     } catch (err) { toast(err.message, 'bad'); }
-  };
+  });
+  const dir = d.lat ? `https://www.google.com/maps/dir/?api=1&destination=${d.lat},${d.lng}` : null;
   return (
-    <div className="slip">
+    <div className={'slip ' + status}>
       <div className="slip-main">
-        <div className="slip-top"><span className="slip-kicker">Delivery slip</span><Barcode id={d.delivery_id} /></div>
-        <p className="slip-what"><TagLabel need={d.need} /> <b>{qtyText(d.quantity, d.need)}</b></p>
+        <div className="slip-top"><span className="slip-kicker">Delivery slip · {STATUS_LABEL[status]}</span><Barcode id={d.delivery_id} /></div>
+        <p className="slip-what"><TagLabel need={d.need} /> <b>{qtyText(d.quantity, d.need)}</b> for {peopleText(d.people)}</p>
         <p className="slip-to">To: <b>{d.area || 'area not given'}</b> · {d.pin}</p>
+        {d.text && <p className="hand slip-words">“{d.text}”</p>}
         <p className="meta">Take from {d.resource_name} · approved {ago(d.created)}</p>
+        <p className="slip-links">
+          {dir && <a href={dir} target="_blank" rel="noreferrer">🧭 Directions</a>}
+          {d.contact && <a href={'tel:' + d.contact.replace(/\s/g, '')}>📞 Call {d.contact}</a>}
+        </p>
+        {status === 'on_the_way' && (
+          <p className={'share-line ' + live}>
+            {live === 'live' ? <><span className="live-dot" /> Sharing your location with the reporter</> : live === 'asking' ? 'Asking for your location…'
+              : live === 'denied' ? 'Location is off. The reporter still sees your arrival time.' : ''}
+            {' '}<button type="button" className="linklike small" onClick={() => setShare(!share)}>{share ? 'Stop sharing' : 'Share location'}</button>
+          </p>
+        )}
       </div>
       <div className="slip-stub">
-        <button className="btn btn-ink" onClick={deliver} disabled={done}>Mark delivered</button>
+        {status === 'assigned' && <button className="btn btn-ink" disabled={busy} onClick={() => step('picked_up')}>Picked up</button>}
+        {status === 'picked_up' && (
+          <>
+            <label className="eta-pick">Reaching in
+              <select value={eta} onChange={(e) => setEta(Number(e.target.value))}>{ETAS.map((m) => <option key={m} value={m}>{m} min</option>)}</select>
+            </label>
+            <button className="btn btn-ink" disabled={busy} onClick={() => step('on_the_way')}>On my way</button>
+          </>
+        )}
+        {status === 'on_the_way' && <button className="btn btn-ink" disabled={busy} onClick={() => step('delivered')}>Delivered</button>}
+        {status !== 'delivered' && status !== 'assigned' && <small className="muted">step {status === 'picked_up' ? 2 : 3} of 3</small>}
       </div>
-      <Stamp show={done} text="Delivered" color="#2f6b4f" />
+      <Stamp show={status === 'delivered'} text="Delivered" color="#2f6b4f" />
     </div>
   );
 }
@@ -102,7 +157,7 @@ export default function Volunteer() {
     } catch (err) { toast(err.message, 'bad'); }
   });
 
-  const todo = (deliveries || []).filter((d) => d.status === 'assigned');
+  const todo = (deliveries || []).filter((d) => ['assigned', 'picked_up', 'on_the_way'].includes(d.status));
   const done = (deliveries || []).filter((d) => d.status === 'delivered');
 
   return (
@@ -112,10 +167,12 @@ export default function Volunteer() {
           <p className="muted">{todo.length ? `${todo.length} ${todo.length === 1 ? 'delivery is' : 'deliveries are'} waiting for you.` : 'No deliveries waiting right now.'} {done.length} done so far.</p></div>
       </header>
 
+      <WeatherAlert compact forWho="volunteer" />
+
       <section className="block">
         <h2>To deliver</h2>
         {deliveries == null ? <Loading /> : todo.length === 0
-          ? <Empty title="Your slip tray is empty">When a coordinator approves a request using your stock, a slip appears here.</Empty>
+          ? <Empty title="Your slip tray is empty">When a coordinator approves a request using your stock, a slip appears here and the 🔔 rings.</Empty>
           : <div className="slips">{todo.map((d) => <Slip key={d.delivery_id} d={d} onDone={load} />)}</div>}
       </section>
 

@@ -5,7 +5,9 @@ people who are hungry, cold, sick or without a bed tonight. They pick a category
 warm clothes, medicine, shelter, hygiene kit, baby care) or just type, and Amazon Bedrock works out
 what is needed. Sardi Saathi matches it to a verified shelter or volunteer with enough of **that
 item** in the same PIN code, a coordinator approves it, and the volunteer marks it delivered. The
-reporter watches it travel Reported → Matched → On the way → Delivered.
+reporter says exactly what is needed (ticked items, how many of each, how many people) and
+watches it travel Reported → Approved → Picked up → On the way → Delivered, with the volunteer's
+ETA and a live position, plus a 🔔 notification at each step.
 
 Built for **Winter Hacks 2026** (WeMakeDevs x AWS Builder Center).
 
@@ -62,12 +64,14 @@ approved) or fake (the report is closed). This keeps fake requests off the board
  React site (AWS Amplify Hosting)
    -> Amazon Cognito (sign-up, email verification, sign-in, groups)
    -> Amazon API Gateway HTTP API  (JWT authorizer checks the Cognito token, rate limiting)
-        -> Lambda sardi-public     -> Cases, Resources (read only)
+        -> Lambda sardi-public     -> Cases, Resources, Deliveries, Users (read only): live counter, Santa parade
         -> Lambda sardi-citizen    -> Users, Cases, Bedrock, S3 upload tickets
         -> Lambda sardi-volunteer  -> Resources, Deliveries, Cases
-        -> Lambda sardi-admin      -> all four tables, S3 proof (read links)
+        -> Lambda sardi-admin      -> all five tables, S3 proof (read links)
    -> Amazon S3 (private proof bucket): browser uploads photos/videos with presigned POST
-   -> Amazon DynamoDB: Users, Cases (GSI by reporter), Resources (GSI by owner), Deliveries (GSI by volunteer)
+   -> Amazon DynamoDB: Users, Cases (GSI by reporter), Resources (GSI by owner), Deliveries (GSI by volunteer),
+                       Notifications (per-user inbox)
+   -> Open-Meteo (free public weather + air quality API, called from the browser): cold-wave alert
    -> Amazon Bedrock (Nova Lite): free text -> {people, need, area, pin}
 ```
 
@@ -79,6 +83,25 @@ physically cannot touch user records and a volunteer function cannot change user
 A reporter can tick up to 4 tags at once (for example food + warm clothes). Each thing becomes its
 own case, matched, approved and delivered on its own, so a missing item never blocks the rest.
 The cases share one group id and one proof: the coordinator checks the photo once for all of them.
+
+### Exact needs, live tracking and notifications
+
+- The report form has ticked item tags, each with a "how many" counter, plus a required number of
+  people, area/landmark, PIN, an optional phone and an optional "use my location" pin.
+- Volunteers move a delivery **Picked up → On my way (ETA) → Delivered**. Each step is one DynamoDB
+  transaction on the delivery and the case together. While on the way, their phone can share its
+  position every 20 seconds and the reporter sees a small road map with the ETA.
+- Everyone has a 🔔 inbox (Notifications table): new report, proof checked, approved, on the way,
+  delivered. With browser permission it also pops up a desktop notification.
+- No OTP on purpose: this is help, not a shop.
+
+### Live counter, Santa parade and cold-wave alert
+
+- The home page shows **people helped**, items delivered and helpers on the way, refreshed every 10 seconds.
+- Each delivery becomes a Santa in the "Santa aaye, tohfe laaye" parade. Volunteers can upload their
+  own photo and choose to show their face on the Santa (off by default).
+- A railway-notice strip shows tonight's low, feels-like temperature and air quality from
+  **Open-Meteo**. On a cold night, coordinators see warmth items (blankets, shelter, warm clothes) first.
 
 ### Usernames and night mode
 
@@ -106,8 +129,9 @@ If Bedrock is unavailable, a built-in Hindi / Hinglish keyword parser takes over
 
 ## Privacy by design
 
-No names, photos, phone numbers or GPS of people in need are collected. Only a head count, the
-type of need, an area and a PIN code. Volunteer phone numbers are visible only to coordinators.
+No names or faces of people in need are collected. A report holds a head count, the items, an
+area and a PIN code; a phone number and a map pin are optional and only shown to the coordinator and
+the assigned volunteer. Volunteer faces appear on the home page only if the volunteer opts in. Volunteer phone numbers are visible only to coordinators.
 Citizens never see volunteer IDs.
 
 ## Run locally (no AWS account needed)
@@ -115,8 +139,8 @@ Citizens never see volunteer IDs.
 ```bash
 pip install -r requirements-dev.txt
 python local/dev_server.py     # http://localhost:8000  demo logins, password demo1234:
-                               # log in as rohan / asha / admin (password demo1234)
-pytest -q                      # 33 tests
+                               # log in as rohan / asha / kabir / admin (password demo1234)
+pytest -q                      # 41 tests
 ```
 
 Frontend development: `cd frontend && npm install && npm run dev` (proxies to the dev server).
@@ -144,7 +168,7 @@ backend/
   admin_api.py           Lambda: approve (transaction), re-match, verify volunteers
 frontend/                React + Vite. src/components (Craft.jsx: snowfall, pinned notes, luggage-tag picker, split-flap board, rubber stamp, route line), src/pages (one per portal)
 frontend/dist/           ready-built site (upload to Amplify)
-template.yaml            AWS SAM: Cognito, 4 tables, 4 Lambdas, HTTP API with JWT auth
+template.yaml            AWS SAM: Cognito, 5 tables, S3 bucket, 4 Lambdas, HTTP API with JWT auth
 local/                   dev server with fake AWS (moto) and fake sign-in
 tests/                   pytest suite
 scripts/                 package frontend, make admin, smoke test
@@ -152,11 +176,13 @@ scripts/                 package frontend, make admin, smoke test
 
 ## Limits and next steps
 
-Matching scans Resources filtered by PIN (fine for a city; next: a GSI on PIN). Next: SNS / SMS
-alerts to volunteers, Bedrock Guardrails on report text, map view for coordinators, CloudWatch alarms.
+Matching scans Resources filtered by PIN (fine for a city; next: a GSI on PIN). Next: SMS alerts
+through SNS, a service worker for phone push notifications, Bedrock Guardrails on report text, map view for coordinators, CloudWatch alarms.
 
 ## AI tools and credits
 
 Built with help from Claude (Anthropic) for planning and code. UI effects (snowfall, shiny text,
 count-up, spotlight cards) are our own implementations inspired by [React Bits](https://reactbits.dev).
+Santa figures and all illustrations are our own SVG. Weather and air quality: [Open-Meteo](https://open-meteo.com)
+(CC BY 4.0). Map links: OpenStreetMap / Google Maps (links only, no data copied).
 Libraries: React, React Router, amazon-cognito-identity-js, Vite, boto3, moto.

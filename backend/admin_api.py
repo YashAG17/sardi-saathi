@@ -5,10 +5,22 @@ Admins are people in the Cognito group "admin" (added with scripts/make_admin.sh
 from botocore.exceptions import ClientError
 
 from sardi.cases import find_stock
-from sardi.categories import CATEGORIES, label, unit
+from sardi.categories import CATEGORIES, amount, label, unit
 from sardi.proof import view_links
-from sardi.core import (ApiError, cancellation_codes, integer, newest_first, now, require_role,
-                        router, scan_all, table)
+from sardi.core import (ApiError, cancellation_codes, get_user, integer, newest_first, notify, now,
+                        require_role, router, scan_all, table)
+
+ON_THE_WAY = ("approved", "picked_up", "on_the_way")
+
+
+def people_helped(cases):
+    """Head count of people whose request was approved or delivered. A report asking for food AND
+    blankets for 3 people is still 3 people, so each report (group) is counted once."""
+    seen = {}
+    for c in cases:
+        if c.get("status") in ON_THE_WAY + ("delivered",):
+            seen[c.get("group_id") or c["case_id"]] = int(c.get("people") or 0)
+    return sum(seen.values())
 
 
 def overview(event, body, params):
@@ -23,7 +35,7 @@ def overview(event, body, params):
     return 200, {
         "cases_by_status": by_status,
         "items_available": sum(int(r["quantity"]) for r in resources if r.get("active")),
-        "people_helped": sum(int(c["people"]) for c in cases if c["status"] in ("approved", "delivered")),
+        "people_helped": people_helped(cases),
         "volunteers_active": sum(1 for u in users if u.get("role") == "volunteer" and u.get("status") == "active"),
         "volunteers_pending": sum(1 for u in users if u.get("role") == "volunteer" and u.get("status") == "pending"),
         "citizens": sum(1 for u in users if u.get("role") == "citizen"),
@@ -63,26 +75,33 @@ def approve_case(event, body, params):
     case = table("cases").get_item(Key={"case_id": params.get("id", "")}).get("Item")
     if not case:
         raise ApiError(404, "No such case")
-    if case["status"] in ("approved", "delivered"):
+    if case["status"] in ON_THE_WAY + ("delivered",):
         raise ApiError(409, "This case was already approved by someone else")
     if case["status"] != "matched":
         raise ApiError(409, "This case has no matched stock yet. Try Re-match.")
     if case.get("proof_status") != "verified":
         raise ApiError(409, "Look at the proof and mark it genuine before sending anything")
     n, t = int(case["quantity"]), now()
+    volunteer = get_user(case["volunteer_id"]) or {}
+    vname = (volunteer.get("display_name") or "A volunteer")[:40]
     delivery = {"delivery_id": "d-" + case["case_id"], "case_id": case["case_id"],
-                "volunteer_id": case["volunteer_id"], "resource_id": case["resource_id"],
+                "volunteer_id": case["volunteer_id"], "volunteer_name": vname, "resource_id": case["resource_id"],
                 "resource_name": case.get("resource_name", ""), "quantity": n, "need": case["need"],
                 "area": case.get("area", ""), "pin": case.get("pin", ""), "status": "assigned",
-                "created": t}
+                "people": case.get("people", 0), "text": case.get("text", ""), "created": t,
+                "history": [{"status": "assigned", "at": t}]}
+    # what the volunteer needs to find the place and call ahead (only they and coordinators see it)
+    for k in ("contact", "lat", "lng"):
+        if case.get(k):
+            delivery[k] = case[k]
     try:
         table("cases").meta.client.transact_write_items(TransactItems=[
             {"Update": {"TableName": table("cases").name, "Key": {"case_id": case["case_id"]},
-                        "UpdateExpression": "SET #s = :ok, history = list_append(history, :h)",
+                        "UpdateExpression": "SET #s = :ok, volunteer_name = :vn, history = list_append(history, :h)",
                         "ConditionExpression": "#s = :matched AND proof_status = :verified",
                         "ExpressionAttributeNames": {"#s": "status"},
                         "ExpressionAttributeValues": {":ok": "approved", ":matched": "matched",
-                                                      ":verified": "verified",
+                                                      ":verified": "verified", ":vn": vname,
                                                       ":h": [{"status": "approved", "at": t}]}}},
             {"Update": {"TableName": table("resources").name, "Key": {"resource_id": case["resource_id"]},
                         "UpdateExpression": "SET quantity = quantity - :n, updated = :t",
@@ -100,6 +119,13 @@ def approve_case(event, body, params):
             raise ApiError(409, "Not enough %s left at %s any more. Try Re-match."
                            % (unit(case["need"]), case.get("resource_name", "this stock point")))
         raise ApiError(409, "This case was already approved by someone else")
+    what = amount(n, case["need"])
+    notify(case.get("reporter_id"), "Approved: %s will bring %s" % (vname, what),
+           "From %s. You'll see it here when they pick it up." % case.get("resource_name", "a shelter nearby"),
+           case["case_id"])
+    notify(case["volunteer_id"], "New delivery: %s" % what,
+           "To %s %s. Take it from %s." % (case.get("area") or "the area", case.get("pin", ""),
+                                            case.get("resource_name", "your shelf")), case["case_id"])
     return 200, {"status": "approved", "delivery_id": delivery["delivery_id"], "quantity_used": n}
 
 
@@ -154,6 +180,13 @@ def verify_proof(event, body, params):
             except ClientError as e:
                 if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
                     raise
+    if genuine:
+        notify(case.get("reporter_id"), "Your proof was checked ✓",
+               "A coordinator will now send what is available.", case_id)
+    else:
+        notify(case.get("reporter_id"), "We could not confirm your report",
+               note or "The photo or video did not show the need clearly. You can report again with a clearer one.",
+               case_id)
     return 200, {"proof_status": "verified" if genuine else "rejected"}
 
 
@@ -224,6 +257,9 @@ def decide_volunteer(approve):
             if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
                 raise ApiError(409, "This volunteer is not waiting for a decision")
             raise
+        notify(out["Attributes"]["user_id"],
+               "You're a verified volunteer now ✓" if approve else "Your volunteer application was not approved",
+               "Add what you can give on your shelf." if approve else "You can update your details and apply again.")
         return 200, {"user_id": out["Attributes"]["user_id"], "volunteer_request": note}
     return fn
 

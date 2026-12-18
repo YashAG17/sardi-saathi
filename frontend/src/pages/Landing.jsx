@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import ReportForm from '../components/ReportForm';
-import { PinnedNote, Reveal, SplitFlap, Ticker } from '../components/Craft';
+import { PinnedNote, Reveal, Ticker } from '../components/Craft';
+import { LiveCounter, SantaParade, WeatherAlert } from '../components/Live';
 import { CategoryIcon, Squiggle } from '../components/Icons';
 import { api } from '../lib/api';
 import { CATEGORIES } from '../lib/categories';
@@ -27,7 +28,7 @@ export default function Landing() {
   const [stats, setStats] = useState(null);
   useEffect(() => {
     const load = () => api('/public/stats', { auth: false }).then(setStats).catch(() => {});
-    load(); const t = setInterval(load, 15000);
+    load(); const t = setInterval(load, 10000);
     return () => clearInterval(t);
   }, []);
   const stock = stats?.stock_by_category || {};
@@ -64,19 +65,20 @@ export default function Landing() {
 
       <Ticker items={ticker.length ? ['Live from the shelves', ...ticker] : ['Food', 'Blankets', 'Warm clothes', 'Medicine', 'Beds', 'Hygiene kits', 'Baby care']} />
 
-      <section className="wrap section">
-        <Reveal>
-          <div className="station">
-            <div className="station-head"><span>Aaj ka hisaab</span><small>today's count · updates live</small></div>
-            <div className="station-rows">
-              {[['Items on the shelves', stats?.items_available], ['People helped', stats?.people_helped],
-                ['Open requests', stats?.open_cases], ['Helpers active', stats?.helpers]].map(([l, v]) => (
-                <div className="station-row" key={l}><span>{l}</span><SplitFlap value={v ?? 0} digits={3} /></div>
-              ))}
-            </div>
-          </div>
-        </Reveal>
+      <section className="wrap section live-section">
+        <WeatherAlert />
+        <Reveal><LiveCounter stats={stats} /></Reveal>
       </section>
+
+      {stats?.santas?.length > 0 && (
+        <section className="santa-sky">
+          <div className="wrap">
+            <h2 className="hand santa-title">Santa aaye, tohfe laaye</h2>
+            <p className="muted santa-sub">Volunteers who just delivered something. Tap a Santa to see what they brought.</p>
+          </div>
+          <SantaParade santas={stats.santas} />
+        </section>
+      )}
 
       <section id="pin" className="wrap section">
         <Reveal>

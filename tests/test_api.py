@@ -418,3 +418,116 @@ def test_username_from_cognito_is_kept():
     me = call("GET", "/me", user=u)[1]
     assert me["username"] == "neha_jaipur" and me["display_name"] == "neha_jaipur"
     assert call("GET", "/me", user=who("user-10", "x@demo.in"))[1]["username"] == ""
+
+
+# ----------------------------------------------------------------- v6: exact amounts, tracking, inbox, Santas
+
+def inbox(user):
+    code, out = call("GET", "/me/notifications", user=user)
+    assert code == 200, out
+    return out
+
+
+def test_reporter_sets_exact_amount_per_item_and_contact():
+    vol = make_volunteer()
+    food = add_stock(vol, 20, category="food")
+    blankets = add_stock(vol, 20, category="blankets")
+    code, r = submit({"text": "teen log thand me hain", "pin": "302017", "people": 3, "contact": "98290 12345",
+                      "lat": "26.85", "lng": "75.81",
+                      "items": [{"category": "food", "quantity": 6}, {"category": "blankets", "quantity": 2}]})
+    assert code == 201
+    by_need = {c["need"]: c for c in r["items"]}
+    assert by_need["food"]["quantity"] == 6 and by_need["blankets"]["quantity"] == 2
+    assert r["area"] == ""  # the cold words are not taken for a place name any more
+    assert call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=by_need["food"]["case_id"])[0] == 200
+    assert stock_of(food["resource_id"]) == 14 and stock_of(blankets["resource_id"]) == 20
+    _, deliveries = call("GET", "/volunteer/deliveries", user=vol)
+    assert deliveries[0]["contact"] == "98290 12345" and deliveries[0]["lat"] == "26.85000"
+    assert deliveries[0]["volunteer_name"] == "Asha"
+    bad = call("POST", "/citizen/reports", {"text": "x", "proof": [upload_proof()],
+                                            "items": [{"category": "food", "quantity": 0}]}, CITIZEN)
+    assert bad[0] == 400
+
+
+def test_nothing_ticked_uses_every_need_in_the_words():
+    code, r = submit({"text": "teen log hain, khana aur kambal chahiye", "pin": "302017"}, verify=False)
+    assert code == 201 and sorted(c["need"] for c in r["items"]) == ["blankets", "food"]
+
+
+def test_delivery_steps_live_location_and_notifications():
+    vol = make_volunteer()
+    add_stock(vol, 20)
+    _, case = submit({"text": "do log thand me", "pin": "302017", "people": 2, "lat": "26.85", "lng": "75.81",
+                      "items": [{"category": "blankets", "quantity": 2}]})
+    _, out = call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=case["case_id"])
+    did = out["delivery_id"]
+    # location only once the things are picked up, and steps only move forward
+    assert call("POST", "/volunteer/deliveries/{id}/location", {"lat": 26.9, "lng": 75.8}, vol, id=did)[0] == 409
+    assert call("POST", "/volunteer/deliveries/{id}/status", {"status": "picked_up"}, vol, id=did)[0] == 200
+    assert call("POST", "/volunteer/deliveries/{id}/status", {"status": "picked_up"}, vol, id=did)[0] == 409
+    code, step = call("POST", "/volunteer/deliveries/{id}/status", {"status": "on_the_way", "eta_minutes": 15}, vol, id=did)
+    assert code == 200 and step["eta_at"]
+    assert call("POST", "/volunteer/deliveries/{id}/location", {"lat": 26.9, "lng": 75.8}, vol, id=did)[0] == 200
+    assert call("POST", "/volunteer/deliveries/{id}/location", {"lat": 26.88, "lng": 75.81}, vol, id=did)[0] == 200
+    assert call("POST", "/volunteer/deliveries/{id}/status", {"status": "picked_up"}, make_volunteer("v2"), id=did)[0] == 404
+    _, mine = call("GET", "/citizen/reports", user=CITIZEN)
+    c = mine[0]
+    assert c["status"] == "on_the_way" and c["volunteer_name"] == "Asha" and c["eta_at"] == step["eta_at"]
+    assert c["tracker"]["lat"] == "26.88000" and c["tracker_start"]["lat"] == "26.90000"
+    assert call("POST", "/volunteer/deliveries/{id}/delivered", user=vol, id=did)[0] == 200
+    _, mine = call("GET", "/citizen/reports", user=CITIZEN)
+    assert [h["status"] for h in mine[0]["history"]] == ["reported", "matched", "approved", "picked_up",
+                                                         "on_the_way", "delivered"]
+    assert "tracker" not in mine[0] and "tracker_start" not in mine[0]  # position is forgotten after delivery
+    box = inbox(CITIZEN)
+    titles = " | ".join(i["title"] for i in box["items"])
+    for words in ("on the board", "proof was checked", "Approved: Asha", "picked up", "on the way", "delivered"):
+        assert words in titles, titles
+    assert box["unread"] == len(box["items"])
+    assert call("POST", "/me/notifications/read", user=CITIZEN)[0] == 200
+    assert inbox(CITIZEN)["unread"] == 0
+    assert any("New delivery" in i["title"] for i in inbox(vol)["items"])
+    assert any("New report" in i["title"] for i in inbox(ADMIN)["items"])
+
+
+def test_cancel_is_refused_once_on_the_way():
+    vol = make_volunteer()
+    add_stock(vol, 20)
+    _, case = report()
+    _, out = call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=case["case_id"])
+    call("POST", "/volunteer/deliveries/{id}/status", {"status": "on_the_way"}, vol, id=out["delivery_id"])
+    assert call("POST", "/citizen/reports/{id}/cancel", user=CITIZEN, id=case["case_id"])[0] == 409
+
+
+def test_people_helped_counts_each_report_once_and_santas_show_only_chosen_faces():
+    vol = make_volunteer()
+    add_stock(vol, 20, category="food")
+    add_stock(vol, 20, category="blankets")
+    _, r = submit({"text": "x", "pin": "302017", "people": 3, "categories": ["food", "blankets"]})
+    for c in r["items"]:
+        _, out = call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=c["case_id"])
+        call("POST", "/volunteer/deliveries/{id}/delivered", user=vol, id=out["delivery_id"])
+    _, stats = call("GET", "/public/stats")
+    assert stats["people_helped"] == 3 and stats["items_delivered"] == 6
+    assert len(stats["santas"]) == 2 and stats["santas"][0]["name"] == "A Santa" and stats["santas"][0]["face"] == ""
+    assert "case_id" not in stats["santas"][0] and "volunteer_id" not in stats["santas"][0]
+    # the volunteer adds their own photo and chooses to show it
+    code, ticket = call("POST", "/citizen/proof-upload", {"content_type": "image/png", "size": 1000, "kind": "avatar"}, vol)
+    assert code == 200 and ticket["key"].startswith("avatars/vol-1/")
+    boto3.client("s3").put_object(Bucket="sardi-proof-test", Key=ticket["key"], Body=b"png", ContentType="image/png")
+    code, me = call("PUT", "/me", {"display_name": "Asha", "avatar_key": ticket["key"], "show_face": True}, vol)
+    assert code == 200 and me["show_face"] is True and me["avatar_url"]
+    _, stats = call("GET", "/public/stats")
+    assert "avatars/vol-1/" in stats["santas"][0]["face"] and stats["santas"][0]["name"] == "Asha"
+    # citizens cannot upload avatars, and nobody can use someone else's photo
+    assert call("POST", "/citizen/proof-upload", {"content_type": "image/png", "size": 10, "kind": "avatar"}, CITIZEN)[0] == 403
+    assert call("PUT", "/me", {"display_name": "B", "avatar_key": ticket["key"]}, make_volunteer("v3"))[0] == 400
+
+
+@pytest.mark.parametrize("text,area", [
+    ("teen log thand me hain, khana aur kambal chahiye", ""),
+    ("5 bachche thand me bahar so rahe hain, Mansarovar", "Mansarovar"),
+    ("ek budhe baba ko garam kapde chahiye, Vaishali Nagar", "Vaishali Nagar"),
+])
+def test_area_is_not_made_of_cold_words(text, area):
+    assert parser.keyword_parse(text)["area"] == area

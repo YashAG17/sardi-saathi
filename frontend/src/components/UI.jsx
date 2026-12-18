@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, NavLink, Navigate, useNavigate } from 'react-router-dom';
 import { STATUS_LABEL } from '../lib/api';
 import { Snowflake } from './Icons';
+import Bell from './Bell';
 import { portalPath, useSession } from '../lib/session';
 import { useTheme } from '../lib/theme';
 
@@ -15,7 +16,10 @@ export function Navbar() {
     <header className="nav">
       <div className="wrap nav-in">
         <Link to="/" className="brand" onClick={() => setOpen(false)}><span className="flake"><Snowflake size={22} /></span><span>Sardi Saathi<small>sardi ka saathi</small></span></Link>
-        <button className="burger" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}>☰</button>
+        <div className="nav-right">
+          {me && <Bell />}
+          <button className="burger" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}>☰</button>
+        </div>
         <nav className={'nav-links' + (open ? ' open' : '')} onClick={() => setOpen(false)}>
           <button type="button" className="theme-toggle" onClick={(e) => { e.stopPropagation(); toggleTheme(); }}
             aria-label={theme === 'dark' ? 'Switch to day mode' : 'Switch to night mode'} title={theme === 'dark' ? 'Day mode' : 'Night mode'}>

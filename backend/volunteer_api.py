@@ -6,9 +6,15 @@ import uuid
 
 from botocore.exceptions import ClientError
 
-from sardi.categories import CATEGORIES
-from sardi.core import (ApiError, cancellation_codes, integer, newest_first, now, pin, query_all,
-                        require_role, router, table, text)
+from sardi.categories import CATEGORIES, amount
+from sardi.core import (ApiError, cancellation_codes, integer, location, newest_first, notify, now, pin,
+                        query_all, require_role, router, table, text)
+
+# a delivery moves forward only: assigned -> picked_up -> on_the_way -> delivered
+STEPS = ("assigned", "picked_up", "on_the_way", "delivered")
+STEP_TEXT = {"picked_up": "%s picked up %s for you",
+             "on_the_way": "%s is on the way with %s",
+             "delivered": "%s delivered %s. Stay warm!"}
 
 
 def category(value):
@@ -62,35 +68,108 @@ def my_deliveries(event, body, params):
     return 200, newest_first(query_all(table("deliveries"), "by_volunteer", "volunteer_id", me["user_id"]))
 
 
-def mark_delivered(event, body, params):
-    """Delivery and case flip to 'delivered' together, and only for the assigned volunteer."""
-    me = require_role(event, "volunteer")
-    d = table("deliveries").get_item(Key={"delivery_id": params.get("id", "")}).get("Item")
+def my_delivery(me, delivery_id):
+    d = table("deliveries").get_item(Key={"delivery_id": delivery_id}).get("Item")
     if not d or d.get("volunteer_id") != me["user_id"]:
         raise ApiError(404, "No such delivery for you")
+    return d
+
+
+def move(me, d, step, eta_minutes=None):
+    """Delivery and case move to the next step together, and only for the assigned volunteer."""
+    current = d.get("status")
+    if STEPS.index(step) <= STEPS.index(current if current in STEPS else "delivered"):
+        raise ApiError(409, "This delivery is already %s" % current.replace("_", " "))
     t = now()
-    client = table("deliveries").meta.client
+    h = [{"status": step, "at": t}]
+    d_sets = "SET #s = :next, history = list_append(if_not_exists(history, :empty), :h)"
+    d_values = {":next": step, ":me": me["user_id"], ":now": current, ":h": h, ":empty": []}
+    c_sets = "SET #s = :next, history = list_append(history, :h)"
+    c_values = {":next": step, ":h": h}
+    # the case may be at any earlier step (approved, picked_up...) but never closed or delivered
+    earlier = ("approved",) + STEPS[1:STEPS.index(step)]
+    c_values.update({":e%d" % i: st for i, st in enumerate(earlier)})
+    c_cond = "#s IN (%s)" % ", ".join(":e%d" % i for i in range(len(earlier)))
+    extra = {}
+    if step == "delivered":
+        extra = {"delivered_at": t}
+    if eta_minutes is not None:
+        extra["eta_at"] = t + eta_minutes * 60
+    for k, v in extra.items():
+        d_sets += ", %s = :%s" % (k, k)
+        c_sets += ", %s = :%s" % (k, k)
+        d_values[":" + k] = c_values[":" + k] = v
+    if step == "delivered":
+        # the trip is over: forget where the volunteer was
+        d_sets += " REMOVE tracker"
+        c_sets += " REMOVE tracker, tracker_start"
     try:
-        client.transact_write_items(TransactItems=[
+        table("deliveries").meta.client.transact_write_items(TransactItems=[
             {"Update": {"TableName": table("deliveries").name, "Key": {"delivery_id": d["delivery_id"]},
-                        "UpdateExpression": "SET #s = :done, delivered_at = :t",
-                        "ConditionExpression": "#s = :assigned AND volunteer_id = :me",
-                        "ExpressionAttributeNames": {"#s": "status"},
-                        "ExpressionAttributeValues": {":done": "delivered", ":assigned": "assigned",
-                                                      ":me": me["user_id"], ":t": t}}},
+                        "UpdateExpression": d_sets,
+                        "ConditionExpression": "#s = :now AND volunteer_id = :me",
+                        "ExpressionAttributeNames": {"#s": "status"}, "ExpressionAttributeValues": d_values}},
             {"Update": {"TableName": table("cases").name, "Key": {"case_id": d["case_id"]},
-                        "UpdateExpression": "SET #s = :done, history = list_append(history, :h)",
-                        "ConditionExpression": "#s = :approved",
-                        "ExpressionAttributeNames": {"#s": "status"},
-                        "ExpressionAttributeValues": {":done": "delivered", ":approved": "approved",
-                                                      ":h": [{"status": "delivered", "at": t}]}}},
+                        "UpdateExpression": c_sets, "ConditionExpression": c_cond,
+                        "ExpressionAttributeNames": {"#s": "status"}, "ExpressionAttributeValues": c_values}},
         ])
     except ClientError as e:
         if e.response["Error"]["Code"] == "TransactionCanceledException":
-            print("delivered refused", d["delivery_id"], cancellation_codes(e))
-            raise ApiError(409, "This delivery is already marked as delivered")
+            print("step refused", d["delivery_id"], step, cancellation_codes(e))
+            raise ApiError(409, "Someone already changed this delivery. Refresh and try again.")
         raise
-    return 200, {"status": "delivered"}
+    case = table("cases").get_item(Key={"case_id": d["case_id"]}).get("Item") or {}
+    what = amount(d.get("quantity"), d.get("need"))
+    msg = STEP_TEXT[step] % (me.get("display_name") or "Your volunteer", what)
+    soon = " Reaching in about %d min." % eta_minutes if eta_minutes else ""
+    notify(case.get("reporter_id"), msg, (d.get("area") or "") + soon, d["case_id"])
+    return {"status": step, "eta_at": extra.get("eta_at")}
+
+
+def set_step(event, body, params):
+    """Picked up / On the way (with an optional "reaching in N minutes")."""
+    me = require_role(event, "volunteer")
+    step = body.get("status")
+    if step not in ("picked_up", "on_the_way"):
+        raise ApiError(400, "Status must be picked_up or on_the_way")
+    eta = None
+    if body.get("eta_minutes") not in (None, ""):
+        eta = integer(body["eta_minutes"], 1, 600, "Minutes")
+    return 200, move(me, my_delivery(me, params.get("id", "")), step, eta)
+
+
+def share_location(event, body, params):
+    """The volunteer's phone sends where it is every ~20 s while on the way: the reporter sees it move."""
+    me = require_role(event, "volunteer")
+    d = my_delivery(me, params.get("id", ""))
+    if d.get("status") not in ("picked_up", "on_the_way"):
+        raise ApiError(409, "Share your location once you have picked the things up")
+    lat, lng = location(body)
+    if not lat:
+        raise ApiError(400, "Location missing")
+    t = now()
+    tracker = {"lat": lat, "lng": lng, "at": t}
+    table("deliveries").update_item(Key={"delivery_id": d["delivery_id"]}, UpdateExpression="SET tracker = :p",
+                                    ExpressionAttributeValues={":p": tracker})
+    try:  # first point is kept so the reporter's progress bar knows where the trip started
+        table("cases").update_item(
+            Key={"case_id": d["case_id"]},
+            UpdateExpression="SET tracker = :p, tracker_start = if_not_exists(tracker_start, :p)",
+            ConditionExpression="#s IN (:a, :b)", ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":p": tracker, ":a": "picked_up", ":b": "on_the_way"})
+    except ClientError as e:
+        if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+    return 200, {"tracker": tracker}
+
+
+def mark_delivered(event, body, params):
+    """Delivery and case flip to 'delivered' together, and only for the assigned volunteer."""
+    me = require_role(event, "volunteer")
+    d = my_delivery(me, params.get("id", ""))
+    if d.get("status") == "delivered":
+        raise ApiError(409, "This delivery is already marked as delivered")
+    return 200, move(me, d, "delivered")
 
 
 lambda_handler = router({
@@ -99,4 +178,6 @@ lambda_handler = router({
     "PUT /volunteer/resources/{id}": update_resource,
     "GET /volunteer/deliveries": my_deliveries,
     "POST /volunteer/deliveries/{id}/delivered": mark_delivered,
+    "POST /volunteer/deliveries/{id}/status": set_step,
+    "POST /volunteer/deliveries/{id}/location": share_location,
 })

@@ -25,15 +25,17 @@ PROMPT = (
     "You extract facts from a winter-relief request written in Hindi, English or Hinglish. "
     "Reply with ONLY one JSON object, no explanation, no markdown, with keys: "
     "people (integer, number of people who need help, 0 if unknown), "
-    "need (one of: " + ", ".join(NEEDS) + "), "
+    "needs (list of everything asked for, each one of: " + ", ".join(NEEDS) + "), "
     "area (neighbourhood or landmark as text, empty if unknown), "
     "pin (6-digit PIN code as text, empty if unknown).\n"
     "Example: 'teen log hain, kambal chahiye, Malviya Nagar 302017' -> "
-    '{"people": 3, "need": "blankets", "area": "Malviya Nagar", "pin": "302017"}\n'
+    '{"people": 3, "needs": ["blankets"], "area": "Malviya Nagar", "pin": "302017"}\n'
     "Example: 'ek budhe baba ko garam kapde chahiye' -> "
-    '{"people": 1, "need": "warm_clothes", "area": "", "pin": ""}\n'
-    "Example: '4 log bhookhe hain Sindhi Camp ke paas' -> "
-    '{"people": 4, "need": "food", "area": "Sindhi Camp", "pin": ""}\n'
+    '{"people": 1, "needs": ["warm_clothes"], "area": "", "pin": ""}\n'
+    "Example: '4 log bhookhe hain Sindhi Camp ke paas, kambal bhi chahiye' -> "
+    '{"people": 4, "needs": ["food", "blankets"], "area": "Sindhi Camp", "pin": ""}\n'
+    "Example: 'teen log thand me hain' -> "
+    '{"people": 3, "needs": ["blankets"], "area": "", "pin": ""}\n'
     "Request: "
 )
 
@@ -49,7 +51,10 @@ NUMBER_WORDS = {
 }
 NEED_WORDS = {k: v["words"] for k, v in CATEGORIES.items()}
 FILLER = re.compile(r"\b(hain|hai|chahiye|need|needs|log|logon|people|ko|ki|ke|ka|me|mein|"
-                    r"please|plz|help|urgent|jaldi)\b", re.I)
+                    r"please|plz|help|urgent|jaldi|aur|and|bhi|bahut|bahar|so|rahe|raha|rahi|"
+                    r"the|is|are|very|ek|koi)\b", re.I)
+# words about the cold itself: they describe the need, never the place ("teen log thand me hain")
+COLD = re.compile(r"thand|thandi|sardi|cold|freez|kaanp|kanp|ठंड|सर्दी", re.I)
 
 
 def keyword_parse(text):
@@ -71,23 +76,26 @@ def keyword_parse(text):
     if people and re.search(r"\bfamil(y|ies)\b|parivaar|parivar", no_pin):
         people *= 4  # rough household size, the coordinator can correct it
 
-    need = "other"
+    # every kind of help mentioned, in the order the words appear ("khana aur kambal" -> food, blankets)
+    found = []
     for name, words in NEED_WORDS.items():
-        if any(w in low for w in words):
-            need = name
-            break
-    if need == "other" and re.search(r"\bthand|sardi|cold\b", low):
-        need = "blankets"
+        hits = [low.find(w) for w in words if w in low]
+        if hits:
+            found.append((min(hits), name))
+    needs = [name for _, name in sorted(found)]
+    if not needs and COLD.search(low):
+        needs = ["blankets"]
 
     area = ""
     near = re.search(r"\b(?:near|paas|pass|in|at)\s+([a-z][a-z .-]{2,40})", no_pin)
     parts = [p.strip(" .") for p in re.split(r"[,\n]", text or "") if p.strip(" .")]
-    if near and not any(w in near.group(1) for ws in NEED_WORDS.values() for w in ws):
+    if near and not any(w in near.group(1) for ws in NEED_WORDS.values() for w in ws) \
+            and not COLD.search(near.group(1)):
         area = near.group(1).strip(" .").title()
     elif len(parts) > 1:
         for part in reversed(parts):
             pl = part.lower()
-            if any(w in pl for ws in NEED_WORDS.values() for w in ws):
+            if any(w in pl for ws in NEED_WORDS.values() for w in ws) or COLD.search(pl):
                 continue
             candidate = FILLER.sub(" ", re.sub(r"\d", " ", part))
             candidate = re.sub(r"\s+", " ", candidate).strip(" .")
@@ -95,7 +103,7 @@ def keyword_parse(text):
             if len(candidate) >= 3 and not all(w in NUMBER_WORDS for w in words):
                 area = candidate
                 break
-    return {"people": people, "need": need, "area": area, "pin": pin}
+    return {"people": people, "need": needs[0] if needs else "other", "needs": needs, "area": area, "pin": pin}
 
 
 def normalise(p):
@@ -103,16 +111,23 @@ def normalise(p):
         people = int(p.get("people") or 0)
     except (TypeError, ValueError):
         people = 0
-    need = str(p.get("need") or "other").lower()
+    raw = p.get("needs")
+    if not isinstance(raw, list):
+        raw = [p.get("need")]
+    needs = []
+    for n in raw:
+        n = str(n or "").lower()
+        if n in CATEGORIES and n not in needs:
+            needs.append(n)
     pin = re.sub(r"\D", "", str(p.get("pin") or ""))
     return {"people": max(0, min(people, MAX_PEOPLE)),
-            "need": need if need in NEEDS else "other",
+            "need": needs[0] if needs else "other", "needs": needs[:4],
             "area": str(p.get("area") or "")[:80],
             "pin": pin if len(pin) == 6 else ""}
 
 
 def parse_report(text):
-    """Turn free text into {people, need, area, pin}. Uses Bedrock if MODEL_ID is set."""
+    """Turn free text into {people, need, needs, area, pin}. Uses Bedrock if MODEL_ID is set."""
     model_id = os.environ.get("MODEL_ID", "").strip()
     if model_id:
         try:
