@@ -200,3 +200,5 @@ count-up, spotlight cards) are our own implementations inspired by [React Bits](
 Santa figures and all illustrations are our own SVG. Weather and air quality: [Open-Meteo](https://open-meteo.com)
 (CC BY 4.0). Map links: OpenStreetMap / Google Maps (links only, no data copied).
 Libraries: React, React Router, amazon-cognito-identity-js, Vite, boto3, moto.
+Home page photos ("From the field"): stills from our own team's videos (Team Ek Prayas, Ek Muskan),
+used with permission; a car number plate is blurred.
