@@ -11,7 +11,8 @@ ETA and a live position, plus a 🔔 notification at each step.
 
 Built for **Winter Hacks 2026** (WeMakeDevs x AWS Builder Center).
 
-- Live demo: `https://main.XXXX.amplifyapp.com` *(add after deploy)*
+- Live demo: **https://sardi-saathi.amplify.app** (AWS Amplify, backend in ap-southeast-2 Sydney)
+- API (Amazon API Gateway): `https://pwuze71scf.execute-api.ap-southeast-2.amazonaws.com` (try `/public/stats`)
 - Demo video: *(add YouTube link)*
 
 ![Home page](docs/screenshot-home.png)
