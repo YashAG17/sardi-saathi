@@ -271,6 +271,7 @@ Resources:
         Deliveries: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /admin/deliveries, Method: GET}}
         Volunteers: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: /admin/volunteers, Method: GET}}
         Approve: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/admin/cases/{id}/approve", Method: POST}}
+        Decide: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/admin/reports/{id}/decide", Method: POST}}
         Rematch: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/admin/cases/{id}/rematch", Method: POST}}
         Proof: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/admin/cases/{id}/proof", Method: GET}}
         Verify: {Type: HttpApi, Properties: {ApiId: !Ref SardiApi, Path: "/admin/cases/{id}/verify", Method: POST}}

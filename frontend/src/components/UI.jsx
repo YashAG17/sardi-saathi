@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Navigate, useNavigate } from 'react-router-dom';
 import { STATUS_LABEL } from '../lib/api';
 import { Snowflake } from './Icons';
@@ -12,15 +12,28 @@ export function Navbar() {
   const [open, setOpen] = useState(false);
   const nav = useNavigate();
   const out = () => { logout(); setOpen(false); nav('/'); };
+  const menu = useRef(null);
+  const burger = useRef(null);
+  // the open menu closes on a tap anywhere outside it (or on Escape), not only on ☰ or a link
+  useEffect(() => {
+    if (!open) return undefined;
+    const away = (e) => {
+      if (!menu.current?.contains(e.target) && !burger.current?.contains(e.target)) setOpen(false);
+    };
+    const esc = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', esc); };
+  }, [open]);
   return (
     <header className="nav">
       <div className="wrap nav-in">
         <Link to="/" className="brand" onClick={() => setOpen(false)}><span className="flake"><Snowflake size={22} /></span><span>Sardi Saathi<small>sardi ka saathi</small></span></Link>
         <div className="nav-right">
           {me && <Bell />}
-          <button className="burger" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}>☰</button>
+          <button ref={burger} className="burger" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}>☰</button>
         </div>
-        <nav className={'nav-links' + (open ? ' open' : '')} onClick={() => setOpen(false)}>
+        <nav ref={menu} className={'nav-links' + (open ? ' open' : '')} onClick={() => setOpen(false)}>
           <button type="button" className="theme-toggle" onClick={(e) => { e.stopPropagation(); toggleTheme(); }}
             aria-label={theme === 'dark' ? 'Switch to day mode' : 'Switch to night mode'} title={theme === 'dark' ? 'Day mode' : 'Night mode'}>
             <span className="ico" aria-hidden="true">{theme === 'dark' ? '☀' : '☾'}</span>{theme === 'dark' ? 'Day' : 'Night'}

@@ -9,7 +9,7 @@ CATEGORIES = {
                      "words": ("kapde", "kapda", "kapre", "clothes", "jacket", "sweater", "swetar", "shawl",
                                "topi", "moze", "socks", "jersey", "कपड़े", "कपडे", "स्वेटर")},
     "food":         {"label": "Food",           "unit": "meals",
-                     "words": ("khana", "khaana", "bhookh", "bhukh", "bhooke", "bhukhe", "roti", "food", "meal",
+                     "words": ("khana", "khaana", "khane", "khaane", "bhookh", "bhukh", "bhooke", "bhukhe", "roti", "food", "meal",
                                "hungry", "ration", "chai", "doodh", "खाना", "भूख", "रोटी")},
     "medicine":     {"label": "Medicine",       "unit": "kits",
                      "words": ("dawai", "dawa", "davai", "medicine", "bukhar", "fever", "khansi", "cough", "doctor",

@@ -21,7 +21,7 @@ Open **http://localhost:8000**. Log in with a demo account (password `demo1234`)
 | `kabir` (volunteer) | Second volunteer with warm clothes and food |
 | `admin` (admin@demo.in) | Check proof, approve matches, verify the waiting volunteer "Ravi", see everything |
 
-Stop with Ctrl+C. Data resets on every restart. Run the tests with `py -m pytest -q` (41 pass).
+Stop with Ctrl+C. Data resets on every restart. Run the tests with `py -m pytest -q` (47 pass).
 
 **Changing the design?** Install Node.js LTS, then in `frontend\`: `npm install`, then
 `npm run build`, and restart the dev server. (`npm run dev` gives live reload on port 5173

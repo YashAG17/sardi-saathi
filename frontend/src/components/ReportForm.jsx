@@ -9,10 +9,43 @@ import { Field, useBusy } from './UI';
 
 // [words, PIN, area, people, {category: how many}]
 const EXAMPLES = [
-  ['station ke bahar 6 log bhookhe hain', '302017', 'Gandhinagar station', 6, { food: 6 }],
-  ['teen log thand me hain, khana aur kambal chahiye', '302017', 'Malviya Nagar, near Gaurav Tower', 3, { food: 3, blankets: 3 }],
-  ['ek aunty ko tez bukhar hai, dawai chahiye', '302021', 'Vaishali Nagar', 1, { medicine: 1 }],
+  ['Gandhinagar station ke bahar 6 log hain, subah se kuch nahi khaya. 6 khane ke packet chahiye.', '302017', 'Gandhinagar station', 6, { food: 6 }],
+  ['Gaurav Tower ke paas 3 log footpath pe so rahe hain, ek bachcha bhi hai. 3 kambal aur 3 khana chahiye.', '302017', 'Malviya Nagar, near Gaurav Tower', 3, { food: 3, blankets: 3 }],
+  ['Ek aunty ko 2 din se tez bukhar hai, ghar me koi dawai nahi. 1 dawai kit chahiye.', '302021', 'Vaishali Nagar', 1, { medicine: 1 }],
 ];
+
+// a quick, friendly check of the words against the numbers (the coordinator sees a fuller one)
+const NUM = { ek: 1, one: 1, do: 2, two: 2, teen: 3, three: 3, char: 4, chaar: 4, four: 4, paanch: 5, five: 5,
+  chhe: 6, six: 6, saat: 7, seven: 7, aath: 8, eight: 8, nau: 9, nine: 9, das: 10, ten: 10, bees: 20, twenty: 20 };
+const PERSON = /^(log|logon|people|persons?|bach+e|bacche|children|kids|aadmi|admi|aurat\w*|women|men|budhe|famil\w*|parivaa?r|members)$/;
+const ITEM = { blankets: /^(kambal|blanket|razai|rajai)/, food: /^(khana|khane|khaana|meal|food|roti|packet)/,
+  warm_clothes: /^(kapde|sweater|jacket|shawl|clothes)/, medicine: /^(dawai|dawa|medicine|kit)/, shelter: /^(bed|shelter)/ };
+const PER_PERSON = ['blankets', 'warm_clothes', 'food', 'shelter'];
+const num = (w) => (/^\d{1,3}$/.test(w) ? Number(w) : NUM[w] || 0);
+
+export function countWarnings(text, people, amounts) {
+  const words = text.toLowerCase().match(/[a-z]+|\d+/g) || [];
+  const out = [];
+  const p = Number(people) || 0;
+  let said = 0;
+  const saidItems = {};
+  words.forEach((w, i) => {
+    const n = num(w);
+    if (!n) return;
+    const next = words.slice(i + 1, i + 3);
+    if (!said && next.some((x) => PERSON.test(x))) said = n;
+    const hit = Object.keys(ITEM).find((k) => next.some((x) => ITEM[k].test(x)));
+    if (hit && !(hit in saidItems) && !PERSON.test(next[0] || '')) saidItems[hit] = n;
+  });
+  if (said && p && said !== p) out.push(`Your description says ${said} people, but you set ${p}.`);
+  Object.entries(amounts).forEach(([k, v]) => {
+    const n = Number(v) || 0;
+    if (saidItems[k] && n && saidItems[k] !== n) out.push(`You wrote ${qtyText(saidItems[k], k)}, but asked for ${n}.`);
+    if (p && n && PER_PERSON.includes(k) && n < Math.ceil(p / 2)) out.push(`Only ${qtyText(n, k)} for ${p} people: is that enough?`);
+    if (p && n > p * 2 + 2) out.push(`${qtyText(n, k)} for ${p} people is more than usual: is that right?`);
+  });
+  return out;
+}
 const MAX_FILES = 3;
 
 /** Shown instead of the form when nobody is logged in. */
@@ -121,6 +154,7 @@ export default function ReportForm({ onDone }) {
   if (!me) return <LoginGate />;
 
   const picked = Object.keys(amounts);
+  const warnings = countWarnings(text, people, amounts);
   const pick = (list) => setAmounts(Object.fromEntries(list.map((k) => [k, amounts[k] ?? (Number(people) || 1)])));
   const setPeopleAndFollow = (n) => {
     // amounts that still equal the old head count follow the new one (3 people -> 3 meals)
@@ -142,12 +176,12 @@ export default function ReportForm({ onDone }) {
     if (!picked.length) return setError('Tick at least one thing that is needed.');
     if (picked.some((k) => !(Number(amounts[k]) >= 1))) return setError('Say how many of each thing is needed.');
     if (!(Number(people) >= 1)) return setError('Say how many people need help.');
-    if (!text.trim()) return setError('Write one line about what you saw.');
+    if (text.trim().length < 15) return setError('Describe what you see, how many people, and what they need (a line or two).');
     if (!files.length) return setError('Add at least one photo or short video as proof.');
     if (files.some((f) => f.state !== 'done')) return setError('Wait for the upload to finish.');
     if (!/^\d{6}$/.test(pin)) return setError('PIN code must be 6 digits.');
     if (!area.trim()) return setError('Write the area or a landmark so the volunteer can find the place.');
-    if (contact && !/^[+\d][\d -]{7,18}$/.test(contact)) return setError('Phone number looks wrong.');
+    if (contact && !/^[6-9]\d{9}$/.test(contact)) return setError('Phone number must be exactly 10 digits (starting with 6, 7, 8 or 9).');
     try {
       const c = await api('/citizen/reports', { method: 'POST', body: {
         text, pin, area, people: Number(people), contact, ...(spot || {}),
@@ -174,13 +208,24 @@ export default function ReportForm({ onDone }) {
           </label>
         ))}
       </div>
-      {picked.length > 1 && <p className="multi-note hand">{picked.length} things in one report: each gets its own match and delivery ✓</p>}
+      {picked.length > 1 && <p className="multi-note hand">{picked.length} things in one report: the coordinator decides on them together, and you hear about each one ✓</p>}
 
-      <p className="step-label"><span>2</span> What did you see?</p>
-      <Field label="One line is enough. Hindi, English or Hinglish. No names of the person please.">
-        <textarea rows={3} maxLength={500} value={text} onChange={(e) => setText(e.target.value)}
-          placeholder="e.g. station ke bahar 6 log bhookhe hain" />
+      <p className="step-label"><span>2</span> Describe the situation</p>
+      <ul className="desc-hints">
+        <li><b>What you see:</b> where they are, how cold it is, anyone sick or a small child</li>
+        <li><b>How many people</b> (and who: children, elderly)</li>
+        <li><b>What they need, and how many</b> of each</li>
+      </ul>
+      <Field label="Hindi, English or Hinglish. No names of the person please.">
+        <textarea rows={4} maxLength={500} value={text} onChange={(e) => setText(e.target.value)}
+          placeholder="e.g. Station ke bahar 6 log hain, 2 bachche bhi. Subah se khana nahi mila. 6 kambal aur 6 khana chahiye." />
       </Field>
+      {warnings.length > 0 && (
+        <div className="count-warn" role="status">
+          {warnings.map((w) => <div key={w}>⚠ {w}</div>)}
+          <small>You can still send it; the coordinator will see this too. Fix the numbers above if they are wrong.</small>
+        </div>
+      )}
       <div className="examples">
         <span>Try:</span>
         {EXAMPLES.map(([t, p, a, n, m]) => (
@@ -201,8 +246,9 @@ export default function ReportForm({ onDone }) {
           <button type="button" className={'btn btn-line locate' + (spot ? ' got' : '')} onClick={locate} disabled={locating}>
             {locating ? 'Finding you…' : spot ? '📍 Location added ✓' : '📍 Use my location'}</button>
           <small>Lets the volunteer find the place and lets you watch them come.</small></div>
-        <Field label="Your phone (optional)" hint="Only the coordinator and the volunteer bringing it can see it, to call you if they can't find the spot.">
-          <input inputMode="tel" maxLength={20} value={contact} onChange={(e) => setContact(e.target.value)} placeholder="98290 12345" /></Field>
+        <Field label="Your phone, 10 digits (optional)" hint="Only the coordinator and the volunteer bringing it can see it, to call you if they can't find the spot.">
+          <input type="tel" inputMode="numeric" maxLength={10} pattern="[6-9][0-9]{9}" value={contact}
+            onChange={(e) => setContact(e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="9829012345" /></Field>
       </div>
       <div className="row-end">
         <button className="btn btn-ink big" disabled={busy}>{busy ? 'Pinning…' : 'Pin it to the board'}</button>
@@ -220,11 +266,11 @@ export default function ReportForm({ onDone }) {
             {(result.items || [result]).map((it) => (
               <li key={it.case_id}>
                 <span className="hand">{qtyText(it.quantity || it.people, it.need)} · {catOf(it.need).label}</span>
-                <small>{it.status === 'matched' ? `${it.resource_name} has enough` : 'nobody nearby has this yet'}</small>
+                <small>{it.status === 'matched' ? 'there is stock nearby' : 'nobody nearby has this yet: it will wait on the board'}</small>
               </li>
             ))}
           </ul>
-          <p>A coordinator checks your proof once, then sends what is available. Updates come to the 🔔 at the top.</p>
+          <p>A coordinator checks your proof once, then decides on every item. You get a message for each one: what is coming, what is waiting for stock, and what was not sent. Updates come to the 🔔 at the top.</p>
         </PinnedNote>
       )}
     </form>

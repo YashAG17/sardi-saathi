@@ -2,7 +2,7 @@
 // counter, and the Santa parade of volunteers who just delivered something.
 import { useEffect, useId, useRef, useState } from 'react';
 import { ago } from '../lib/api';
-import { catOf } from '../lib/categories';
+import { catOf, qtyText } from '../lib/categories';
 import { aqiWords, coldLevel, isColdNight, useWeather } from '../lib/weather';
 
 const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -122,9 +122,9 @@ export function SantaParade({ santas }) {
           const c = catOf(s.need);
           return (
             <button type="button" key={i} className={'parade-santa' + (open === i ? ' open' : '')} style={{ '--d': (i % 5) * 0.6 + 's' }}
-              onClick={() => setOpen(open === i ? null : i)} aria-label={`${s.name} brought ${s.quantity} ${c.unit} to ${s.area}`}>
+              onClick={() => setOpen(open === i ? null : i)} aria-label={`${s.name} brought ${(s.items?.length ? s.items : [s]).map((it) => qtyText(it.quantity, it.need)).join(' + ')} to ${s.area}`}>
               <span className="gift-bubble" style={{ '--c': c.color }}>
-                <b>{s.name}</b> brought {s.quantity} {c.unit}<small>{s.area} · {ago(s.at)}</small>
+                <b>{s.name}</b> brought {(s.items?.length ? s.items : [s]).map((it) => qtyText(it.quantity, it.need)).join(' + ')}<small>{s.area} · {ago(s.at)}</small>
               </span>
               <SantaFigure face={s.face} name={s.name} size={96} />
             </button>

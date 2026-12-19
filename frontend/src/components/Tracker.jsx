@@ -25,10 +25,11 @@ export default function Tracker({ c }) {
   const { progress, left, mins } = tripOf(c);
   const done = c.status === 'delivered';
   const name = c.volunteer_name || 'Your volunteer';
-  const headline = done ? `${name} delivered ${qtyText(c.quantity, c.need)} ✓`
+  const what = c.what || qtyText(c.quantity, c.need); // one trip can carry several things
+  const headline = done ? `${name} delivered ${what} ✓`
     : c.status === 'on_the_way' ? `${name} is on the way`
-      : c.status === 'picked_up' ? `${name} has picked up ${qtyText(c.quantity, c.need)}`
-        : `${name} will bring ${qtyText(c.quantity, c.need)}`;
+      : c.status === 'picked_up' ? `${name} has picked up ${what}`
+        : `${name} will bring ${what}`;
   const map = c.tracker ? `https://www.openstreetmap.org/?mlat=${c.tracker.lat}&mlon=${c.tracker.lng}#map=16/${c.tracker.lat}/${c.tracker.lng}` : null;
   return (
     <div className={'tracker ' + c.status} style={{ '--c': cat.color, '--p': progress }}>

@@ -53,7 +53,7 @@ export default function Account() {
   const toast = useToast();
   const [apply, setApply] = useState(params.get('apply') === '1' && me.role === 'citizen');
   const [form, setForm] = useState({
-    display_name: me.display_name || '', area: me.area || '', pin: me.pin || '', org: me.org || '', phone: me.phone || '',
+    display_name: me.display_name || '', area: me.area || '', pin: me.pin || '', org: me.org || '', phone: (me.phone || '').replace(/\D/g, '').slice(-10),
   });
   const [error, setError] = useState('');
   const [busy, run] = useBusy();
@@ -91,7 +91,7 @@ export default function Account() {
           {isVol && (
             <div className="grid2">
               <Field label="Shelter, NGO or group name"><input maxLength={80} value={form.org} onChange={set('org')} required /></Field>
-              <Field label="Phone (only coordinators see it)"><input inputMode="tel" maxLength={20} value={form.phone} onChange={set('phone')} required /></Field>
+              <Field label="Phone, 10 digits (only coordinators see it)"><input type="tel" inputMode="numeric" maxLength={10} pattern="[6-9][0-9]{9}" title="10-digit mobile number" placeholder="9829012345" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })} required /></Field>
             </div>
           )}
           {me.role === 'citizen' && (

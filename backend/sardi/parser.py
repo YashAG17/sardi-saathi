@@ -26,16 +26,20 @@ PROMPT = (
     "Reply with ONLY one JSON object, no explanation, no markdown, with keys: "
     "people (integer, number of people who need help, 0 if unknown), "
     "needs (list of everything asked for, each one of: " + ", ".join(NEEDS) + "), "
+    "amounts (object: for each need that comes with a number in the text, how many; "
+    "leave a need out when no number is given), "
     "area (neighbourhood or landmark as text, empty if unknown), "
     "pin (6-digit PIN code as text, empty if unknown).\n"
     "Example: 'teen log hain, kambal chahiye, Malviya Nagar 302017' -> "
-    '{"people": 3, "needs": ["blankets"], "area": "Malviya Nagar", "pin": "302017"}\n'
+    '{"people": 3, "needs": ["blankets"], "amounts": {}, "area": "Malviya Nagar", "pin": "302017"}\n'
     "Example: 'ek budhe baba ko garam kapde chahiye' -> "
-    '{"people": 1, "needs": ["warm_clothes"], "area": "", "pin": ""}\n'
+    '{"people": 1, "needs": ["warm_clothes"], "amounts": {}, "area": "", "pin": ""}\n'
     "Example: '4 log bhookhe hain Sindhi Camp ke paas, kambal bhi chahiye' -> "
-    '{"people": 4, "needs": ["food", "blankets"], "area": "Sindhi Camp", "pin": ""}\n'
+    '{"people": 4, "needs": ["food", "blankets"], "amounts": {}, "area": "Sindhi Camp", "pin": ""}\n'
+    "Example: '8 log hain, 5 kambal aur 8 khane ke packet chahiye' -> "
+    '{"people": 8, "needs": ["blankets", "food"], "amounts": {"blankets": 5, "food": 8}, "area": "", "pin": ""}\n'
     "Example: 'teen log thand me hain' -> "
-    '{"people": 3, "needs": ["blankets"], "area": "", "pin": ""}\n'
+    '{"people": 3, "needs": ["blankets"], "amounts": {}, "area": "", "pin": ""}\n'
     "Request: "
 )
 
@@ -57,6 +61,38 @@ FILLER = re.compile(r"\b(hain|hai|chahiye|need|needs|log|logon|people|ko|ki|ke|k
 COLD = re.compile(r"thand|thandi|sardi|cold|freez|kaanp|kanp|ठंड|सर्दी", re.I)
 
 
+PERSON_WORDS = {"log", "logon", "logo", "people", "persons", "person", "bachche", "bacche", "bachhe", "baccha",
+                "children", "kids", "aadmi", "admi", "aurat", "auratein", "women", "men", "budhe", "buzurg",
+                "family", "families", "parivar", "parivaar", "members", "jan", "लोग", "बच्चे"}
+# words that may sit between a number and the thing: "5 garam kambal", "8 khane ke packet"
+BETWEEN = {"garam", "warm", "extra", "aur", "more", "packet", "packets", "plate", "plates", "set", "sets",
+           "ke", "ki", "ka", "naye", "new", "pair", "pairs", "kit", "kits", "dabba", "box"}
+
+
+def number(word):
+    if word.isdigit() and len(word) <= 3:
+        return int(word)
+    return NUMBER_WORDS.get(word, 0)
+
+
+def item_amounts(tokens):
+    """{'blankets': 5} from '5 kambal' / 'paanch garam kambal' / '8 khane ke packet'."""
+    out = {}
+    for i, word in enumerate(tokens):
+        n = number(word)
+        if not n or (i + 1 < len(tokens) and tokens[i + 1] in PERSON_WORDS):
+            continue
+        for j in range(i + 1, min(i + 4, len(tokens))):
+            hit = next((name for name, words in NEED_WORDS.items()
+                        if any(tokens[j].startswith(w) for w in words if " " not in w)), None)
+            if hit:
+                out.setdefault(hit, n)
+                break
+            if tokens[j] not in BETWEEN:
+                break
+    return out
+
+
 def keyword_parse(text):
     """Free, offline fallback parser. Good enough for the demo; Bedrock does it better."""
     low = (text or "").lower()
@@ -64,14 +100,21 @@ def keyword_parse(text):
     pin = pin_m.group(1) if pin_m else ""
     no_pin = low.replace(pin, " ") if pin else low
 
+    tokens = re.findall(r"[\w\u0900-\u097F]+", no_pin)
+    amounts = item_amounts(tokens)
     people = 0
-    num_m = re.search(r"\b(\d{1,3})\b", no_pin)
-    if num_m:
-        people = int(num_m.group(1))
-    else:
-        for word in re.findall(r"[\w\u0900-\u097F]+", no_pin):
-            if word in NUMBER_WORDS:
-                people = NUMBER_WORDS[word]
+    for i, word in enumerate(tokens):  # "8 log", "teen bachche": a number right before a word for people
+        if number(word) and any(t in PERSON_WORDS for t in tokens[i + 1:i + 3]):
+            people = number(word)
+            break
+    if not people:  # otherwise the first number that is not an item count ("5 kambal")
+        counted = list(amounts.values())
+        for word in tokens:
+            n = number(word)
+            if n and n in counted:
+                counted.remove(n)
+            elif n:
+                people = n
                 break
     if people and re.search(r"\bfamil(y|ies)\b|parivaar|parivar", no_pin):
         people *= 4  # rough household size, the coordinator can correct it
@@ -103,7 +146,11 @@ def keyword_parse(text):
             if len(candidate) >= 3 and not all(w in NUMBER_WORDS for w in words):
                 area = candidate
                 break
-    return {"people": people, "need": needs[0] if needs else "other", "needs": needs, "area": area, "pin": pin}
+    for name in amounts:  # "5 kambal" counts as asking for blankets even if found nowhere else
+        if name not in needs:
+            needs.append(name)
+    return {"people": people, "need": needs[0] if needs else "other", "needs": needs, "amounts": amounts,
+            "area": area, "pin": pin}
 
 
 def normalise(p):
@@ -120,7 +167,16 @@ def normalise(p):
         if n in CATEGORIES and n not in needs:
             needs.append(n)
     pin = re.sub(r"\D", "", str(p.get("pin") or ""))
-    return {"people": max(0, min(people, MAX_PEOPLE)),
+    amounts = {}
+    if isinstance(p.get("amounts"), dict):
+        for k, v in p["amounts"].items():
+            try:
+                n = int(v)
+            except (TypeError, ValueError):
+                continue
+            if k in CATEGORIES and 0 < n <= MAX_PEOPLE:
+                amounts[k] = n
+    return {"people": max(0, min(people, MAX_PEOPLE)), "amounts": amounts,
             "need": needs[0] if needs else "other", "needs": needs[:4],
             "area": str(p.get("area") or "")[:80],
             "pin": pin if len(pin) == 6 else ""}
@@ -134,7 +190,7 @@ def parse_report(text):
             r = bedrock().converse(
                 modelId=model_id,
                 messages=[{"role": "user", "content": [{"text": PROMPT + text}]}],
-                inferenceConfig={"maxTokens": 200, "temperature": 0})
+                inferenceConfig={"maxTokens": 300, "temperature": 0})
             out = r["output"]["message"]["content"][0]["text"]
             parsed = json.loads(out[out.find("{"): out.rfind("}") + 1])
             return normalise(parsed), "bedrock"

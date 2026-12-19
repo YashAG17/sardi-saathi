@@ -25,7 +25,10 @@ export const STATUS_LABEL = {
   reported: 'Reported', unmatched: 'Looking for stock', matched: 'Matched', approved: 'Approved',
   picked_up: 'Picked up', on_the_way: 'On the way', delivered: 'Delivered', cancelled: 'Cancelled',
   assigned: 'To pick up', pending: 'Pending', active: 'Active', rejected: 'Rejected',
+  declined: 'Not sent', waiting: 'Waiting for stock',
 };
+/** An open item that was approved but had no stock (or only part of it) shows as waiting. */
+export const shownStatus = (c) => (c.waiting && ['matched', 'unmatched'].includes(c.status) ? 'waiting' : c.status);
 /** Statuses where help is already moving (approved and after, not yet delivered). */
 export const MOVING = ['approved', 'picked_up', 'on_the_way'];
 

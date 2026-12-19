@@ -4,11 +4,12 @@ Only approved volunteers get in (require_role checks status == active).
 """
 import uuid
 
+from boto3.dynamodb.conditions import Attr
 from botocore.exceptions import ClientError
 
 from sardi.categories import CATEGORIES, amount
-from sardi.core import (ApiError, cancellation_codes, integer, location, newest_first, notify, now, pin,
-                        query_all, require_role, router, table, text)
+from sardi.core import (ApiError, cancellation_codes, integer, location, newest_first, notify, notify_admins, now,
+                        pin, query_all, require_role, router, scan_all, table, text)
 
 # a delivery moves forward only: assigned -> picked_up -> on_the_way -> delivered
 STEPS = ("assigned", "picked_up", "on_the_way", "delivered")
@@ -39,6 +40,7 @@ def add_resource(event, body, params):
             "quantity": integer(body.get("quantity", 0), 0, 100000, "Quantity"),
             "active": True, "updated": now()}
     table("resources").put_item(Item=item)
+    stock_arrived(item)
     return 201, item
 
 
@@ -60,7 +62,22 @@ def update_resource(event, body, params):
         if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
             raise ApiError(404, "No such stock item in your account")
         raise
+    if "quantity" in body or body.get("active"):
+        stock_arrived(out["Attributes"])
     return 200, out["Attributes"]
+
+
+def stock_arrived(line):
+    """New or refilled stock: if a request in that PIN is waiting for exactly this, tell the coordinators."""
+    if not line.get("active") or int(line.get("quantity") or 0) <= 0:
+        return
+    waiting = scan_all(table("cases"), FilterExpression=Attr("pin").eq(line.get("pin")) & Attr("need").eq(line["category"])
+                       & Attr("waiting").eq(True) & Attr("status").is_in(["unmatched", "matched"]))
+    if waiting:
+        n = sum(int(c.get("quantity") or 0) for c in waiting)
+        notify_admins("Stock for a waiting request", "%s added %s in PIN %s; %s are waiting there. Open the board to send."
+                      % (line.get("name", "A volunteer"), amount(line["quantity"], line["category"]), line.get("pin"),
+                         amount(n, line["category"])), waiting[0]["case_id"])
 
 
 def my_deliveries(event, body, params):
@@ -73,6 +90,16 @@ def my_delivery(me, delivery_id):
     if not d or d.get("volunteer_id") != me["user_id"]:
         raise ApiError(404, "No such delivery for you")
     return d
+
+
+def trip_cases(d):
+    """Cases carried on this trip. Trips made before v7 carry exactly one."""
+    return list(d.get("case_ids") or [d["case_id"]])
+
+
+def trip_text(d):
+    items = d.get("items") or [{"quantity": d.get("quantity"), "need": d.get("need")}]
+    return " + ".join(amount(i.get("quantity"), i.get("need")) for i in items)
 
 
 def move(me, d, step, eta_minutes=None):
@@ -103,26 +130,26 @@ def move(me, d, step, eta_minutes=None):
         # the trip is over: forget where the volunteer was
         d_sets += " REMOVE tracker"
         c_sets += " REMOVE tracker, tracker_start"
+    # one trip can carry several items (food + blankets...): every one of them moves with it
+    ops = [{"Update": {"TableName": table("deliveries").name, "Key": {"delivery_id": d["delivery_id"]},
+                       "UpdateExpression": d_sets,
+                       "ConditionExpression": "#s = :now AND volunteer_id = :me",
+                       "ExpressionAttributeNames": {"#s": "status"}, "ExpressionAttributeValues": d_values}}]
+    for cid in trip_cases(d):
+        ops.append({"Update": {"TableName": table("cases").name, "Key": {"case_id": cid},
+                               "UpdateExpression": c_sets, "ConditionExpression": c_cond,
+                               "ExpressionAttributeNames": {"#s": "status"}, "ExpressionAttributeValues": c_values}})
     try:
-        table("deliveries").meta.client.transact_write_items(TransactItems=[
-            {"Update": {"TableName": table("deliveries").name, "Key": {"delivery_id": d["delivery_id"]},
-                        "UpdateExpression": d_sets,
-                        "ConditionExpression": "#s = :now AND volunteer_id = :me",
-                        "ExpressionAttributeNames": {"#s": "status"}, "ExpressionAttributeValues": d_values}},
-            {"Update": {"TableName": table("cases").name, "Key": {"case_id": d["case_id"]},
-                        "UpdateExpression": c_sets, "ConditionExpression": c_cond,
-                        "ExpressionAttributeNames": {"#s": "status"}, "ExpressionAttributeValues": c_values}},
-        ])
+        table("deliveries").meta.client.transact_write_items(TransactItems=ops)
     except ClientError as e:
         if e.response["Error"]["Code"] == "TransactionCanceledException":
             print("step refused", d["delivery_id"], step, cancellation_codes(e))
             raise ApiError(409, "Someone already changed this delivery. Refresh and try again.")
         raise
-    case = table("cases").get_item(Key={"case_id": d["case_id"]}).get("Item") or {}
-    what = amount(d.get("quantity"), d.get("need"))
-    msg = STEP_TEXT[step] % (me.get("display_name") or "Your volunteer", what)
+    reporter = d.get("reporter_id") or (table("cases").get_item(Key={"case_id": d["case_id"]}).get("Item") or {}).get("reporter_id")
+    msg = STEP_TEXT[step] % (me.get("display_name") or "Your volunteer", trip_text(d))
     soon = " Reaching in about %d min." % eta_minutes if eta_minutes else ""
-    notify(case.get("reporter_id"), msg, (d.get("area") or "") + soon, d["case_id"])
+    notify(reporter, msg, (d.get("area") or "") + soon, d["case_id"])
     return {"status": step, "eta_at": extra.get("eta_at")}
 
 
@@ -151,15 +178,16 @@ def share_location(event, body, params):
     tracker = {"lat": lat, "lng": lng, "at": t}
     table("deliveries").update_item(Key={"delivery_id": d["delivery_id"]}, UpdateExpression="SET tracker = :p",
                                     ExpressionAttributeValues={":p": tracker})
-    try:  # first point is kept so the reporter's progress bar knows where the trip started
-        table("cases").update_item(
-            Key={"case_id": d["case_id"]},
-            UpdateExpression="SET tracker = :p, tracker_start = if_not_exists(tracker_start, :p)",
-            ConditionExpression="#s IN (:a, :b)", ExpressionAttributeNames={"#s": "status"},
-            ExpressionAttributeValues={":p": tracker, ":a": "picked_up", ":b": "on_the_way"})
-    except ClientError as e:
-        if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
-            raise
+    for cid in trip_cases(d):
+        try:  # first point is kept so the reporter's progress bar knows where the trip started
+            table("cases").update_item(
+                Key={"case_id": cid},
+                UpdateExpression="SET tracker = :p, tracker_start = if_not_exists(tracker_start, :p)",
+                ConditionExpression="#s IN (:a, :b)", ExpressionAttributeNames={"#s": "status"},
+                ExpressionAttributeValues={":p": tracker, ":a": "picked_up", ":b": "on_the_way"})
+        except ClientError as e:
+            if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
     return 200, {"tracker": tracker}
 
 

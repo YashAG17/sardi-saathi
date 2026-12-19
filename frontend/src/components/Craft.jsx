@@ -158,6 +158,7 @@ const STOPS = [['reported', 'Reported'], ['approved', 'Approved'], ['picked_up',
 export function RouteLine({ history = [], status }) {
   if (status === 'cancelled') return <div className="route cancelled">Cancelled by reporter</div>;
   if (status === 'rejected') return <div className="route cancelled">Closed: the coordinator could not confirm the proof</div>;
+  if (status === 'declined') return <div className="route cancelled">Not sent by the coordinator</div>;
   const at = Object.fromEntries(history.map((h) => [h.status, h.at]));
   const reached = STOPS.filter(([k]) => at[k]).length;
   return (

@@ -54,7 +54,7 @@ PASSWORDS = {e: PASSWORD for e in ACCOUNTS}
 PORTALS = [("/public/", public_api), ("/me", citizen_api), ("/citizen/", citizen_api),
            ("/volunteer/", volunteer_api), ("/admin/", admin_api)]
 USERNAME = re.compile(r"^[a-z0-9_.]{3,20}$")
-ROUTE_IDS = re.compile(r"^(/citizen/reports|/volunteer/resources|/volunteer/deliveries|/admin/cases|/admin/volunteers)/([^/]+)(/[a-z]+)?$")
+ROUTE_IDS = re.compile(r"^(/citizen/reports|/volunteer/resources|/volunteer/deliveries|/admin/cases|/admin/reports|/admin/volunteers)/([^/]+)(/[a-z]+)?$")
 
 
 def token_for(email):
@@ -125,7 +125,10 @@ def demo_report(claims, photo, verified=False, **body):
 def deliver(case_id, vol, steps=("picked_up", "on_the_way", "delivered"), eta=None, trail=()):
     """Seed helper: a coordinator approves, then the volunteer moves the delivery along."""
     _, out = call("POST", "/admin/cases/%s/approve" % case_id, claims=ACCOUNTS["admin@demo.in"])
-    did = out.get("delivery_id")
+    return move_trip(out.get("delivery_id"), vol, steps, eta, trail)
+
+
+def move_trip(did, vol, steps=("picked_up", "on_the_way", "delivered"), eta=None, trail=()):
     for step in steps:
         if step == "delivered":
             call("POST", "/volunteer/deliveries/%s/delivered" % did, claims=vol)
@@ -167,7 +170,8 @@ def seed():
     call("POST", "/admin/volunteers/demo-kabir/approve", claims=ACCOUNTS["admin@demo.in"])
     call("PUT", "/me", json.dumps({"display_name": "Kabir", "area": "Mansarovar", "pin": "302020",
                                    "show_face": True}), kabir)  # Kabir chose to appear by name
-    for name, cat, n in [("Rotaract van", "warm_clothes", 30), ("Rotaract van", "food", 50)]:
+    for name, cat, n in [("Rotaract van", "warm_clothes", 30), ("Rotaract van", "food", 50),
+                         ("Rotaract van", "blankets", 6)]:
         call("POST", "/volunteer/resources", json.dumps({"name": name, "area": "Mansarovar", "pin": "302020",
                                                          "category": cat, "quantity": n, "type": "ngo"}), kabir)
     cit = ACCOUNTS["citizen@demo.in"]
@@ -187,7 +191,13 @@ def seed():
                        area="Malviya Nagar, near Gaurav Tower", pin="302017", people=3, contact="98290 00000",
                        lat="26.8530", lng="75.8120",
                        items=[{"category": "blankets", "quantity": 3}, {"category": "food", "quantity": 3}])
-    blankets = next(i for i in live["items"] if i["need"] == "blankets")
+    # a big one waiting on the board: more blankets than any one NGO has (split + "still waiting"),
+    # and the words say a different head count than the form (the coordinator sees a warning)
+    demo_report(cit, "flyover.jpg", verified=True, area="Mansarovar bus stand", pin="302020", people=15,
+                text="Mansarovar bus stand pe 12 log raat ko thand me hain, 15 kambal aur garam kapde chahiye. "
+                     "Do logon ko bukhar bhi hai.", contact="98290 11111",
+                items=[{"category": "blankets", "quantity": 15}, {"category": "warm_clothes", "quantity": 15},
+                       {"category": "medicine", "quantity": 2}])
     meera = {"sub": "demo-meera", "email": "meera@demo.in", "cognito:username": "meera"}
     ACCOUNTS["meera@demo.in"] = meera
     PASSWORDS["meera@demo.in"] = PASSWORD
@@ -207,8 +217,11 @@ def seed():
     for account in list(ACCOUNTS.values()):  # old seed messages count as read...
         call("POST", "/me/notifications/read", claims=account)
     # ...so the bell shows what is happening right now: Asha is on her way to Rohan's report
-    deliver(blankets["case_id"], vol, steps=("picked_up", "on_the_way"), eta=12,
-            trail=[("26.8712", "75.7905"), ("26.8655", "75.7990"), ("26.8601", "75.8050")])
+    # food and blankets both come from Asha's shelves: one decision, one trip with both
+    _, out = call("POST", "/admin/reports/%s/decide" % live["group_id"],
+                  json.dumps({"send": [i["case_id"] for i in live["items"]]}), ACCOUNTS["admin@demo.in"])
+    move_trip(out["deliveries"][0], vol, steps=("picked_up", "on_the_way"), eta=12,
+              trail=[("26.8712", "75.7905"), ("26.8655", "75.7990"), ("26.8601", "75.8050")])
 
 
 class Handler(SimpleHTTPRequestHandler):

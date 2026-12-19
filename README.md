@@ -78,11 +78,23 @@ approved) or fake (the report is closed). This keeps fake requests off the board
 Each portal is its own Lambda with **its own least-privilege IAM role**, so the public endpoint
 physically cannot touch user records and a volunteer function cannot change user roles.
 
-### Several things in one report
+### One report, one decision (tick and cross)
 
-A reporter can tick up to 4 tags at once (for example food + warm clothes). Each thing becomes its
-own case, matched, approved and delivered on its own, so a missing item never blocks the rest.
-The cases share one group id and one proof: the coordinator checks the photo once for all of them.
+A reporter can tick up to 4 things at once (for example food + blankets + medicine). The
+coordinator sees **one note per report** with a checklist: ✓ send what is in stock, ✗ decline (with
+a note the reporter sees). One proof check covers the whole report.
+
+- **Split across NGOs.** If 20 blankets are needed and NGO 1 has 5 and NGO 2 has 7, both are sent
+  (12) and the other 8 stay on the board as "waiting for stock". Nothing is declined just because
+  stock is short. When someone adds stock in that PIN, coordinators get a 🔔.
+- **One trip per volunteer.** Everything one volunteer gives for a report goes on one delivery slip.
+- **A message for each item**: "Blankets: 12 of 20 on the way (5 from NGO1, 7 from NGO2), 8 waiting",
+  "Medicine: not sent: doctor camp tomorrow", and so on.
+- **Words vs numbers.** The description box asks what you see, how many people and what they need.
+  Bedrock (or the keyword reader) pulls the head count and amounts out of the words; if they differ
+  from the form, or the amount looks too small or too big for the number of people, the coordinator
+  sees a warning on the note. The form shows the same hint while typing.
+- Phone numbers are exactly 10 digits (Indian mobile, a +91 prefix is accepted and removed).
 
 ### Exact needs, live tracking and notifications
 
@@ -119,11 +131,13 @@ category with one click, which re-runs the match.
 
 ### The hard part: never promising the same thing twice
 
-Approving a case is **one DynamoDB transaction with three conditional writes**: the case moves
-`matched → approved` only if it is still matched and its proof was marked genuine, the shelter's stock drops only if enough remain,
-and the delivery is created only once. All three happen or none do. Two coordinators clicking at
-the same moment get one success and one clear "Not enough meals left" message. A test fires
-six approvals in parallel against stock for three and checks stock never goes below zero.
+Deciding a report is **one DynamoDB transaction**: every ticked item moves `open → approved` only if
+it is still open and its proof was marked genuine, every stock line drops only if enough remain,
+pieces that come from other NGOs and the "still waiting" rest are created only once, and one
+delivery per volunteer is written. All of it happens or none does. If someone else took stock in
+the meantime, the plan is worked out again with fresh numbers (up to 3 times). A test fires six
+approvals in parallel against stock for three people and checks stock never goes below zero and
+never more is sent than there was.
 
 If Bedrock is unavailable, a built-in Hindi / Hinglish keyword parser takes over, so a report is never lost.
 
@@ -165,7 +179,7 @@ backend/
   public_api.py          Lambda: public stats
   citizen_api.py         Lambda: /me profile, my reports
   volunteer_api.py       Lambda: my stock, my deliveries
-  admin_api.py           Lambda: approve (transaction), re-match, verify volunteers
+  admin_api.py           Lambda: decide a report (tick/cross, split, one transaction), re-match, verify volunteers
 frontend/                React + Vite. src/components (Craft.jsx: snowfall, pinned notes, luggage-tag picker, split-flap board, rubber stamp, route line), src/pages (one per portal)
 frontend/dist/           ready-built site (upload to Amplify)
 template.yaml            AWS SAM: Cognito, 5 tables, S3 bucket, 4 Lambdas, HTTP API with JWT auth

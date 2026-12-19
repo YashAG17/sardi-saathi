@@ -649,3 +649,33 @@ input:focus, textarea:focus, select:focus { outline: 3px solid var(--marigold); 
 @media (prefers-reduced-motion: reduce) {
   .parade-santa, .bell.ring svg, .tracker.on_the_way .rider, .live-dot, .cold-alert.severe .cold-badge { animation: none; }
 }
+
+/* v7: one note per report, with a checklist of items (tick = send, cross = decline) */
+.pill.waiting { color: #8a5a00; background: #fff1cf; border-style: dashed; }
+.pill.declined { color: #6b6b6b; background: #f1f1f1; }
+.tag-row { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.item-list { list-style: none; margin: 8px 0; padding: 0; border-top: 1.5px dashed rgba(31, 42, 55, .25); }
+.item-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1.5px dashed rgba(31, 42, 55, .25); }
+.item-row .item-body { flex: 1; min-width: 0; }
+.item-row .note-top { gap: 6px; }
+.item-row.decline .item-body { opacity: .55; }
+.item-row.decline .item-body b { text-decoration: line-through; }
+.plan-line { margin: 2px 0 0; }
+.tick-box { display: inline-flex; flex-direction: column; gap: 4px; }
+.tick-box button { width: 30px; height: 28px; border: 2px solid var(--ink); background: #fff; color: var(--ink); font: 700 16px var(--sans); border-radius: 3px; cursor: pointer; line-height: 1; }
+.tick-box button.on.send { background: var(--pine); border-color: var(--pine); color: #fff; }
+.tick-box button.on.decline { background: var(--brick); border-color: var(--brick); color: #fff; }
+.tick-box button:focus-visible { outline: 3px solid var(--marigold); outline-offset: 1px; }
+.tick-box.shut { width: 30px; height: 28px; align-items: center; justify-content: center; font: 700 16px var(--sans); color: var(--muted); border: 2px dotted var(--muted); border-radius: 3px; }
+.checks-box { margin: 6px 0 8px; padding: 8px 10px; background: #fff4d6; border-left: 4px solid var(--marigold); font-size: 13px; color: #1f2a37; }
+.checks-box ul { margin: 4px 0; padding-left: 18px; }
+.checks-box small { color: #5f6b7c; }
+.decide-box { margin-top: 8px; display: grid; gap: 6px; }
+.decide-box input { width: 100%; }
+.decide-box small { font-size: 12px; }
+.trip-item { margin-right: 6px; white-space: nowrap; }
+.item-status { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
+.item-status li { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 14px; }
+.item-status .why { flex-basis: 100%; font-size: 13px; color: var(--muted); padding-left: 4px; }
+.desc-hints { margin: 4px 0 6px; padding-left: 18px; font-size: 13px; color: var(--muted); }
+.count-warn { margin: 6px 0 0; padding: 6px 10px; background: #fff4d6; border-left: 4px solid var(--marigold); font-size: 13px; color: #1f2a37; }

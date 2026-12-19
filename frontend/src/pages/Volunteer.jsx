@@ -96,7 +96,12 @@ function Slip({ d, onDone }) {
     <div className={'slip ' + status}>
       <div className="slip-main">
         <div className="slip-top"><span className="slip-kicker">Delivery slip · {STATUS_LABEL[status]}</span><Barcode id={d.delivery_id} /></div>
-        <p className="slip-what"><TagLabel need={d.need} /> <b>{qtyText(d.quantity, d.need)}</b> for {peopleText(d.people)}</p>
+        {(d.items || [d]).length > 1 && <p className="hand">{d.items.length} things in this one trip:</p>}
+        {(d.items || [d]).map((it) => (
+          <p key={it.case_id || it.need} className="slip-what"><TagLabel need={it.need} /> <b>{qtyText(it.quantity, it.need)}</b>
+            {(d.items || []).length > 1 && <small className="muted"> from {it.resource_name}</small>}</p>
+        ))}
+        <p className="meta">For {peopleText(d.people)}</p>
         <p className="slip-to">To: <b>{d.area || 'area not given'}</b> · {d.pin}</p>
         {d.text && <p className="hand slip-words">“{d.text}”</p>}
         <p className="meta">Take from {d.resource_name} · approved {ago(d.created)}</p>
@@ -205,7 +210,7 @@ export default function Volunteer() {
       {done.length > 0 && (
         <section className="block">
           <h2>Delivered</h2>
-          <ul className="ledger">{done.map((d) => <li key={d.delivery_id}><span>✓ {qtyText(d.quantity, d.need)} → {d.area} {d.pin}</span><small>{ago(d.delivered_at)}</small></li>)}</ul>
+          <ul className="ledger">{done.map((d) => <li key={d.delivery_id}><span>✓ {(d.items || [d]).map((it) => qtyText(it.quantity, it.need)).join(' + ')} → {d.area} {d.pin}</span><small>{ago(d.delivered_at)}</small></li>)}</ul>
         </section>
       )}
     </div>

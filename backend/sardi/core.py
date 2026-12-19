@@ -80,6 +80,25 @@ def integer(value, low, high, label):
     return n
 
 
+def phone(value, required=False, label="Phone number"):
+    """Indian mobile number: exactly 10 digits starting with 6-9. Spaces, dashes and a +91 / 0 prefix
+    are allowed while typing and removed here, so '+91 98290-00000' is stored as '9829000000'."""
+    raw = re.sub(r"[\s-]", "", str(value or ""))
+    if not raw:
+        if required:
+            raise ApiError(400, "%s is required" % label)
+        return ""
+    if raw.startswith("+91"):
+        raw = raw[3:]
+    elif len(raw) == 12 and raw.startswith("91"):
+        raw = raw[2:]
+    elif len(raw) == 11 and raw.startswith("0"):
+        raw = raw[1:]
+    if not re.fullmatch(r"[6-9]\d{9}", raw):
+        raise ApiError(400, "%s must be exactly 10 digits (a mobile number starting with 6, 7, 8 or 9)" % label)
+    return raw
+
+
 # ------------------------------------------------------------------ data helpers
 
 def scan_all(tbl, **kwargs):

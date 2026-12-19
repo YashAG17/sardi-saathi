@@ -52,7 +52,9 @@ def santas():
         shown, face = faces[vid]
         name = (d.get("volunteer_name") or "").split(" ")[0] if shown else ""
         out.append({"name": name or "A Santa", "face": face,
-                    "need": d.get("need"), "quantity": d.get("quantity"), "area": d.get("area") or d.get("pin"),
+                    "need": d.get("need"), "quantity": d.get("quantity"),
+                    "items": [{"need": i.get("need"), "quantity": i.get("quantity")} for i in d.get("items") or []],
+                    "area": d.get("area") or d.get("pin"),
                     "at": d.get("delivered_at")})
     return out
 

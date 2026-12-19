@@ -9,7 +9,7 @@ from botocore.exceptions import ClientError
 
 from sardi.cases import new_cases, public_view
 from sardi.proof import avatar_link, check_avatar, upload_ticket
-from sardi.core import (ApiError, current_user, newest_first, now, pin, query_all, require_role,
+from sardi.core import (ApiError, current_user, newest_first, now, phone, pin, query_all, require_role,
                         router, table, text)
 
 PROFILE_FIELDS = ("user_id", "username", "email", "role", "status", "display_name", "area", "pin", "org",
@@ -43,14 +43,14 @@ def update_me(event, body, params):
     wants = body.get("role")
     if wants == "volunteer" and user["role"] == "citizen":
         put("org", text(body, "org", 80, required=True, label="Shelter or group name"))
-        put("phone", text(body, "phone", 20, required=True, label="Phone"))  # volunteers only
+        put("phone", phone(body.get("phone"), required=True))  # volunteers only, exactly 10 digits
         put("role", "volunteer")
         put("status", "pending")
     elif wants not in (None, "", user["role"]):
         raise ApiError(400, "You can only ask to become a volunteer")
     elif user["role"] == "volunteer":
         put("org", text(body, "org", 80) or user.get("org", ""))
-        put("phone", text(body, "phone", 20) or user.get("phone", ""))
+        put("phone", phone(body.get("phone")) or user.get("phone", ""))
     if user["role"] == "volunteer" or wants == "volunteer":
         # the Santa banner: a volunteer may show their own face, only if they say so
         if "avatar_key" in body:

@@ -124,7 +124,7 @@ def test_portals_are_locked_to_their_role():
 
 def test_volunteer_must_be_approved_by_admin():
     u = who("vol-2")
-    call("PUT", "/me", {"display_name": "Ravi", "role": "volunteer", "org": "Ravi NGO", "phone": "98"}, u)
+    call("PUT", "/me", {"display_name": "Ravi", "role": "volunteer", "org": "Ravi NGO", "phone": "98000 00000"}, u)
     code, body = call("GET", "/volunteer/resources", user=u)
     assert code == 403 and "waiting for admin approval" in body["error"]
     _, vols = call("GET", "/admin/volunteers", user=ADMIN)
@@ -135,7 +135,7 @@ def test_volunteer_must_be_approved_by_admin():
 
 def test_rejected_volunteer_goes_back_to_citizen():
     u = who("vol-3")
-    call("PUT", "/me", {"display_name": "X", "role": "volunteer", "org": "X", "phone": "1"}, u)
+    call("PUT", "/me", {"display_name": "X", "role": "volunteer", "org": "X", "phone": "9000000001"}, u)
     call("POST", "/admin/volunteers/{id}/reject", user=ADMIN, id="vol-3")
     me = call("GET", "/me", user=u)[1]
     assert me["role"] == "citizen" and me["status"] == "active"
@@ -181,7 +181,7 @@ def test_second_approval_of_same_case_is_refused():
     assert code == 409 and "already approved" in body["error"]
 
 
-def test_two_cases_cannot_oversell_and_rematch_finds_new_stock():
+def test_short_stock_is_sent_in_part_and_the_rest_waits():
     vol = make_volunteer()
     s = add_stock(vol, 5)
     _, a = report()
@@ -189,13 +189,19 @@ def test_two_cases_cannot_oversell_and_rematch_finds_new_stock():
     assert a["status"] == b["status"] == "matched"
     assert call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=a["case_id"])[0] == 200
     code, body = call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=b["case_id"])
-    assert code == 409 and "Not enough blankets" in body["error"]
-    assert stock_of(s["resource_id"]) == 2
-    assert call("POST", "/admin/cases/{id}/rematch", user=ADMIN, id=b["case_id"])[0] == 409
+    assert code == 200 and body["quantity_used"] == 2 and body["short"] == 1  # 2 go now, 1 waits
+    assert stock_of(s["resource_id"]) == 0
+    _, mine = call("GET", "/citizen/reports", user=CITIZEN)
+    rest = [c for c in mine if c.get("waiting")]
+    assert len(rest) == 1 and rest[0]["quantity"] == 1 and rest[0]["split_from"] == b["case_id"]
+    assert rest[0]["status"] == "unmatched" and rest[0]["proof_status"] == "verified"
+    assert call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=rest[0]["case_id"])[0] == 409  # no stock
+    assert call("POST", "/admin/cases/{id}/rematch", user=ADMIN, id=rest[0]["case_id"])[0] == 409
     add_stock(vol, 10, name="Demo Shelter Z")
-    code, body = call("POST", "/admin/cases/{id}/rematch", user=ADMIN, id=b["case_id"])
+    assert any("waiting" in i["title"].lower() for i in inbox(ADMIN)["items"])  # coordinators hear about new stock
+    code, body = call("POST", "/admin/cases/{id}/rematch", user=ADMIN, id=rest[0]["case_id"])
     assert code == 200 and body["resource_name"] == "Demo Shelter Z"
-    assert call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=b["case_id"])[0] == 200
+    assert call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=rest[0]["case_id"])[1]["quantity_used"] == 1
 
 
 def test_parallel_approvals_never_go_negative(monkeypatch):
@@ -212,11 +218,15 @@ def test_parallel_approvals_never_go_negative(monkeypatch):
     ids = [report()[1]["case_id"] for _ in range(6)]  # 6 x 3 people = 18 > 9
     results = []
     threads = [threading.Thread(target=lambda i=i: results.append(
-        call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=i)[0])) for i in ids]
+        call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=i))) for i in ids]
     [t.start() for t in threads]
     [t.join() for t in threads]
-    assert sorted(results) == [200, 200, 200, 409, 409, 409]
-    assert stock_of(s["resource_id"]) == 0
+    used = sum(body.get("quantity_used", 0) for code, body in results if code == 200)
+    assert all(code in (200, 409) for code, _ in results)
+    left = stock_of(s["resource_id"])
+    assert left >= 0 and used + left == 9  # never more given out than there was
+    _, deliveries = call("GET", "/admin/deliveries", user=ADMIN)
+    assert sum(int(d["quantity"]) for d in deliveries) == used
 
 
 def test_paused_stock_is_not_matched():
@@ -442,7 +452,7 @@ def test_reporter_sets_exact_amount_per_item_and_contact():
     assert call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=by_need["food"]["case_id"])[0] == 200
     assert stock_of(food["resource_id"]) == 14 and stock_of(blankets["resource_id"]) == 20
     _, deliveries = call("GET", "/volunteer/deliveries", user=vol)
-    assert deliveries[0]["contact"] == "98290 12345" and deliveries[0]["lat"] == "26.85000"
+    assert deliveries[0]["contact"] == "9829012345" and deliveries[0]["lat"] == "26.85000"
     assert deliveries[0]["volunteer_name"] == "Asha"
     bad = call("POST", "/citizen/reports", {"text": "x", "proof": [upload_proof()],
                                             "items": [{"category": "food", "quantity": 0}]}, CITIZEN)
@@ -486,7 +496,7 @@ def test_delivery_steps_live_location_and_notifications():
     assert box["unread"] == len(box["items"])
     assert call("POST", "/me/notifications/read", user=CITIZEN)[0] == 200
     assert inbox(CITIZEN)["unread"] == 0
-    assert any("New delivery" in i["title"] for i in inbox(vol)["items"])
+    assert any("New trip" in i["title"] for i in inbox(vol)["items"])
     assert any("New report" in i["title"] for i in inbox(ADMIN)["items"])
 
 
@@ -531,3 +541,109 @@ def test_people_helped_counts_each_report_once_and_santas_show_only_chosen_faces
 ])
 def test_area_is_not_made_of_cold_words(text, area):
     assert parser.keyword_parse(text)["area"] == area
+
+
+# ----------------------------------------------------------------- v7: one decision per report
+
+def decide(report_id, send=(), decline=(), note="", user=ADMIN):
+    return call("POST", "/admin/reports/{id}/decide", {"send": list(send), "decline": list(decline), "note": note},
+                user, id=report_id)
+
+
+def test_big_need_is_split_over_two_ngos_and_the_rest_waits():
+    ngo1, ngo2 = make_volunteer("ngo-1"), make_volunteer("ngo-2")
+    s1 = add_stock(ngo1, 5, name="NGO1")
+    s2 = add_stock(ngo2, 7, name="NGO2")
+    _, r = submit({"text": "20 log thand me hain", "pin": "302017", "people": 20,
+                   "items": [{"category": "blankets", "quantity": 20}]})
+    _, board = call("GET", "/admin/cases", user=ADMIN)
+    open_case = next(c for c in board if c["case_id"] == r["case_id"])
+    assert [p["take"] for p in open_case["plan"]] == [7, 5] and open_case["short"] == 8  # live preview
+    code, out = decide(r["group_id"], send=[r["case_id"]])
+    assert code == 200, out
+    item = out["items"][0]
+    assert item["sent"] == 12 and item["short"] == 8 and len(out["deliveries"]) == 2
+    assert stock_of(s1["resource_id"]) == 0 and stock_of(s2["resource_id"]) == 0
+    _, mine = call("GET", "/citizen/reports", user=CITIZEN)
+    assert sorted((c["status"], c["quantity"]) for c in mine) == [("approved", 5), ("approved", 7), ("unmatched", 8)]
+    assert next(c for c in mine if c["case_id"] == r["case_id"])["quantity_asked"] == 20
+    titles = [i["title"] + " " + i["body"] for i in inbox(CITIZEN)["items"]]
+    assert any("12 of 20 blankets" in t and "8 blankets are not available" in t and "NGO1" in t for t in titles), titles
+    assert any("New trip: 5 blankets" in i["title"] for i in inbox(ngo1)["items"])
+    assert any("New trip: 7 blankets" in i["title"] for i in inbox(ngo2)["items"])
+
+
+def test_tick_and_cross_items_one_trip_per_volunteer_and_a_message_each():
+    vol = make_volunteer()
+    add_stock(vol, 20, category="food", name="Rasoi")
+    add_stock(vol, 20, category="blankets", name="Rasoi")
+    _, r = submit({"text": "6 log hain, khana kambal dawai chahiye", "pin": "302017", "people": 6,
+                   "items": [{"category": "food", "quantity": 6}, {"category": "blankets", "quantity": 6},
+                             {"category": "medicine", "quantity": 1}, {"category": "hygiene", "quantity": 2}]})
+    ids = {c["need"]: c["case_id"] for c in r["items"]}
+    assert decide(r["group_id"], send=[ids["food"]], decline=[ids["food"]])[0] == 400
+    code, out = decide(r["group_id"], send=[ids["food"], ids["blankets"], ids["medicine"]],
+                       decline=[ids["hygiene"]], note="Hygiene kits only on Sundays")
+    assert code == 200, out
+    assert len(out["deliveries"]) == 1  # food and blankets from the same volunteer: one trip
+    _, trips = call("GET", "/volunteer/deliveries", user=vol)
+    assert len(trips) == 1 and sorted(i["need"] for i in trips[0]["items"]) == ["blankets", "food"]
+    did = trips[0]["delivery_id"]
+    assert call("POST", "/volunteer/deliveries/{id}/status", {"status": "picked_up"}, vol, id=did)[0] == 200
+    assert call("POST", "/volunteer/deliveries/{id}/status", {"status": "on_the_way"}, vol, id=did)[0] == 200
+    assert call("POST", "/volunteer/deliveries/{id}/location", {"lat": 26.9, "lng": 75.8}, vol, id=did)[0] == 200
+    _, mine = call("GET", "/citizen/reports", user=CITIZEN)
+    status = {c["need"]: c for c in mine}
+    assert status["food"]["status"] == status["blankets"]["status"] == "on_the_way"
+    assert status["food"]["tracker"] and status["blankets"]["tracker"]
+    assert status["medicine"]["status"] == "unmatched" and status["medicine"]["waiting"] is True
+    assert status["hygiene"]["status"] == "declined" and status["hygiene"]["decline_note"].startswith("Hygiene")
+    assert call("POST", "/volunteer/deliveries/{id}/delivered", user=vol, id=did)[0] == 200
+    _, mine = call("GET", "/citizen/reports", user=CITIZEN)
+    assert {c["need"]: c["status"] for c in mine}["blankets"] == "delivered"
+    titles = " | ".join(i["title"] for i in inbox(CITIZEN)["items"])
+    for words in ("Approved: Asha will bring 6 meals", "Approved: Asha will bring 6 blankets",
+                  "Medicine: no stock nearby yet", "Hygiene kit: not sent", "6 meals + 6 blankets"):
+        assert words in titles, titles
+    assert decide(r["group_id"], decline=[ids["food"]])[0] == 409  # already decided
+
+
+def test_decide_needs_genuine_proof_and_items_of_that_report():
+    add_stock(make_volunteer(), 20)
+    _, r = submit({"text": "teen log", "pin": "302017", "items": [{"category": "blankets", "quantity": 3}]},
+                  verify=False)
+    assert decide(r["group_id"], send=[r["case_id"]])[0] == 409
+    assert decide(r["group_id"], send=["someone-else"])[0] == 404
+    assert decide(r["group_id"])[0] == 400
+    assert decide(r["group_id"], send=[r["case_id"]], user=CITIZEN)[0] == 403
+    assert decide(r["group_id"], decline=[r["case_id"]], note="duplicate")[0] == 200  # declining needs no proof
+
+
+def test_phone_must_be_ten_digits():
+    for bad in ("12345", "98290 1234", "1234567890", "98290-123456"):
+        code, out = submit({"text": "teen log", "pin": "302017", "contact": bad}, verify=False)
+        assert code == 400 and "10 digits" in out["error"], bad
+    code, out = submit({"text": "teen log", "pin": "302017", "contact": "+91 98290-12345"}, verify=False)
+    assert code == 201 and out["contact"] == "9829012345"
+    u = who("vol-9")
+    assert call("PUT", "/me", {"display_name": "R", "role": "volunteer", "org": "R", "phone": "555"}, u)[0] == 400
+
+
+def test_description_is_checked_against_the_counts():
+    _, r = submit({"text": "8 log hain, 5 kambal aur khana chahiye", "pin": "302017", "people": 3,
+                   "items": [{"category": "blankets", "quantity": 20}]}, verify=False)
+    _, board = call("GET", "/admin/cases", user=ADMIN)
+    checks = " | ".join(next(c for c in board if c["case_id"] == r["case_id"])["checks"])
+    assert "says 8 people, form says 3" in checks
+    assert "asks for 5 blankets, form says 20" in checks
+    assert "more than usually needed" in checks
+    assert "also mentions food" in checks
+    _, ok = submit({"text": "teen log hain, 3 kambal chahiye", "pin": "302017", "people": 3,
+                    "items": [{"category": "blankets", "quantity": 3}]}, verify=False)
+    assert "checks" not in next(c for c in call("GET", "/admin/cases", user=ADMIN)[1] if c["case_id"] == ok["case_id"])
+
+
+def test_keyword_parser_reads_amounts():
+    p = parser.keyword_parse("8 log hain, 5 kambal aur 8 khane ke packet chahiye")
+    assert p["people"] == 8 and p["amounts"] == {"blankets": 5, "food": 8}
+    assert parser.keyword_parse("20 kambal chahiye, 12 log hain")["people"] == 12
