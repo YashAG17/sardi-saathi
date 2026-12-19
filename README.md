@@ -189,5 +189,4 @@ CloudWatch alarms, more cities.
 - UI effects (snowfall, split-flap counter, stamp, spotlight cards) are our own code, inspired by
   [React Bits](https://reactbits.dev). Santa figures and all illustrations are our own SVG.
 - Weather and air quality: [Open-Meteo](https://open-meteo.com) (CC BY 4.0). Map links: OpenStreetMap / Google Maps (links only).
-- Home-page photos ("From the field"): stills from our own team's videos (Team Ek Prayas, Ek Muskan).
 - Libraries: React, React Router, amazon-cognito-identity-js, Vite, boto3, moto, pytest.
