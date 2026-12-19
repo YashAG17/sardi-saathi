@@ -647,3 +647,17 @@ def test_keyword_parser_reads_amounts():
     p = parser.keyword_parse("8 log hain, 5 kambal aur 8 khane ke packet chahiye")
     assert p["people"] == 8 and p["amounts"] == {"blankets": 5, "food": 8}
     assert parser.keyword_parse("20 kambal chahiye, 12 log hain")["people"] == 12
+
+
+def test_whos_helping_board_lists_only_groups_that_opt_in():
+    vol, other = make_volunteer(), make_volunteer("vol-quiet")
+    add_stock(vol, 20, category="food", name="Parkhi Kitchen")
+    add_stock(other, 20, category="blankets", name="Quiet NGO")
+    assert call("GET", "/public/stats")[1]["helping"] == []
+    assert call("PUT", "/me", {"display_name": "Asha", "show_org": True}, vol)[1]["show_org"] is True
+    _, r = submit({"text": "teen log", "pin": "302017", "items": [{"category": "food", "quantity": 3}]})
+    _, out = call("POST", "/admin/cases/{id}/approve", user=ADMIN, id=r["case_id"])
+    call("POST", "/volunteer/deliveries/{id}/delivered", user=vol, id=out["delivery_id"])
+    board = call("GET", "/public/stats")[1]["helping"]
+    assert len(board) == 1 and board[0]["name"] == "Demo Shelter" and board[0]["given"] == {"food": 3}
+    assert board[0]["on_shelf"] == 17 and "user_id" not in board[0]

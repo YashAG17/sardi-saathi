@@ -195,7 +195,7 @@ export default function Volunteer() {
             <div className="grid2">
               <Field label={'How many ' + (form.category ? catOf(form.category).unit : 'units')}><input type="number" min="0" max="100000" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} required /></Field>
               <Field label="Kind of place"><select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
-                <option value="shelter">Shelter</option><option value="ngo">NGO store</option><option value="volunteer">My own stock</option></select></Field>
+                <option value="shelter">Shelter</option><option value="ngo">NGO store</option><option value="kitchen">Home kitchen</option><option value="volunteer">My own stock</option></select></Field>
             </div>
             <Field label="Place name"><input maxLength={80} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></Field>
             <div className="grid2">

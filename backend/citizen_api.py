@@ -13,7 +13,7 @@ from sardi.core import (ApiError, current_user, newest_first, now, phone, pin, q
                         router, table, text)
 
 PROFILE_FIELDS = ("user_id", "username", "email", "role", "status", "display_name", "area", "pin", "org",
-                  "phone", "volunteer_request", "created", "show_face")
+                  "phone", "volunteer_request", "created", "show_face", "show_org")
 
 
 def profile(user):
@@ -57,6 +57,8 @@ def update_me(event, body, params):
             put("avatar_key", check_avatar(user["user_id"], body["avatar_key"]) if body["avatar_key"] else "")
         if "show_face" in body:
             put("show_face", bool(body["show_face"]))
+        if "show_org" in body:  # list my shelter / NGO / kitchen on the home page "Who's helping" board
+            put("show_org", bool(body["show_org"]))
     updated = table("users").update_item(
         Key={"user_id": user["user_id"]}, UpdateExpression="SET " + ", ".join(sets),
         ExpressionAttributeNames=names, ExpressionAttributeValues=values, ReturnValues="ALL_NEW")

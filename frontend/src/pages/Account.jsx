@@ -39,6 +39,9 @@ function SantaPhoto({ me, setMe }) {
           <label className="check"><input type="checkbox" checked={!!me.show_face} disabled={busy}
             onChange={(e) => save({ show_face: e.target.checked }, e.target.checked ? 'You are shown by name' : 'You are shown as "A Santa"')} />
             Show my first name{me.avatar_url ? ' and photo' : ''} on the home page</label>
+          <label className="check"><input type="checkbox" checked={!!me.show_org} disabled={busy}
+            onChange={(e) => save({ show_org: e.target.checked }, e.target.checked ? 'Your group is on the "Who\'s helping" board' : 'Your group is no longer listed')} />
+            List {me.org || 'my group'} on the home page "Who's helping" board (name, area and what you handed over)</label>
         </div>
         <p className="fine">A clear face photo, up to 3 MB. You can hide it any time.</p>
       </div>

@@ -33,7 +33,7 @@ def my_resources(event, body, params):
 def add_resource(event, body, params):
     me = require_role(event, "volunteer")
     item = {"resource_id": str(uuid.uuid4()), "owner_id": me["user_id"],
-            "type": body.get("type") if body.get("type") in ("shelter", "volunteer", "ngo") else "shelter",
+            "type": body.get("type") if body.get("type") in ("shelter", "volunteer", "ngo", "kitchen") else "shelter",
             "category": category(body.get("category")),
             "name": text(body, "name", 80, required=True, label="Name"),
             "area": text(body, "area", 80), "pin": pin(body.get("pin"), required=True),

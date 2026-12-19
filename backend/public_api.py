@@ -5,6 +5,8 @@ request can be traced to a verified email and checked against its photo or video
 Nothing here identifies the people who were helped: only volunteers' first names, what was
 brought and the area. A volunteer's face shows only if they uploaded it and ticked "show my face".
 """
+from boto3.dynamodb.conditions import Attr
+
 from sardi.categories import CATEGORIES
 from sardi.core import newest_first, now, router, scan_all, table
 from sardi.proof import avatar_link
@@ -16,7 +18,8 @@ SANTAS = 10
 def stats(event, body, params):
     cases = scan_all(table("cases"), ProjectionExpression="case_id, #s, people, need, quantity, group_id",
                      ExpressionAttributeNames={"#s": "status"})
-    resources = scan_all(table("resources"), ProjectionExpression="quantity, active, category, owner_id")
+    resources = scan_all(table("resources"), ProjectionExpression="quantity, active, category, owner_id, #t, area",
+                         ExpressionAttributeNames={"#t": "type"})
     live = [r for r in resources if r.get("active")]
     by_category = {k: 0 for k in CATEGORIES}
     for r in live:
@@ -35,6 +38,7 @@ def stats(event, body, params):
         "on_the_way": sum(1 for c in cases if c.get("status") in ("picked_up", "on_the_way")),
         "helpers": len({r.get("owner_id") for r in live}),
         "santas": santas(),
+        "helping": helping(resources),
         "at": now(),
     }
 
@@ -57,6 +61,37 @@ def santas():
                     "area": d.get("area") or d.get("pin"),
                     "at": d.get("delivered_at")})
     return out
+
+
+KINDS = {"ngo": "NGO", "shelter": "Shelter", "kitchen": "Home kitchen", "volunteer": "Volunteer"}
+BOARD = 12
+
+
+def helping(resources):
+    """The "Who's helping" board: shelters, NGOs and home kitchens that chose to be listed
+    (show_org), with what they have handed over and what is on their shelf now."""
+    users = scan_all(table("users"), FilterExpression=Attr("show_org").eq(True) & Attr("role").eq("volunteer"))
+    if not users:
+        return []
+    given = {}
+    for d in scan_all(table("deliveries")):
+        if d.get("status") != "delivered":
+            continue
+        mine = given.setdefault(d.get("volunteer_id"), {})
+        for i in d.get("items") or [{"need": d.get("need"), "quantity": d.get("quantity")}]:
+            if i.get("need") in CATEGORIES:
+                mine[i["need"]] = mine.get(i["need"], 0) + int(i.get("quantity") or 0)
+    out = []
+    for u in users:
+        lines = [r for r in resources if r.get("owner_id") == u["user_id"]]
+        kinds = [r.get("type") for r in lines if r.get("type") in KINDS]
+        kind = max(set(kinds), key=kinds.count) if kinds else "volunteer"
+        out.append({"name": (u.get("org") or u.get("display_name") or "Helper")[:60], "kind": KINDS[kind],
+                    "area": u.get("area") or next((r.get("area") for r in lines if r.get("area")), ""),
+                    "given": given.get(u["user_id"], {}),
+                    "on_shelf": sum(int(r.get("quantity") or 0) for r in lines if r.get("active"))})
+    out.sort(key=lambda h: (-sum(h["given"].values()), -h["on_shelf"], h["name"]))
+    return out[:BOARD]
 
 
 lambda_handler = router({

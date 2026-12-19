@@ -150,6 +150,8 @@ def seed():
     call("PUT", "/me", json.dumps({"display_name": "Asha", "role": "volunteer", "org": "Jaipur Warmth Network",
                                    "phone": "90000 00000", "area": "Malviya Nagar", "pin": "302017"}), vol)
     call("POST", "/admin/volunteers/demo-volunteer/approve", claims=ACCOUNTS["admin@demo.in"])
+    call("PUT", "/me", json.dumps({"display_name": "Asha", "area": "Malviya Nagar", "pin": "302017",
+                                   "show_org": True}), vol)  # listed on the "Who's helping" board
     stock = [("Rain Basera, Malviya Nagar", "Malviya Nagar", "302017", "blankets", 20, "shelter"),
              ("Rain Basera, Malviya Nagar", "Malviya Nagar", "302017", "shelter", 12, "shelter"),
              ("Annapurna Rasoi", "Malviya Nagar", "302017", "food", 40, "ngo"),
@@ -169,7 +171,7 @@ def seed():
                                    "phone": "91000 00000", "area": "Mansarovar", "pin": "302020"}), kabir)
     call("POST", "/admin/volunteers/demo-kabir/approve", claims=ACCOUNTS["admin@demo.in"])
     call("PUT", "/me", json.dumps({"display_name": "Kabir", "area": "Mansarovar", "pin": "302020",
-                                   "show_face": True}), kabir)  # Kabir chose to appear by name
+                                   "show_face": True, "show_org": True}), kabir)  # Kabir chose to appear by name
     for name, cat, n in [("Rotaract van", "warm_clothes", 30), ("Rotaract van", "food", 50),
                          ("Rotaract van", "blankets", 6)]:
         call("POST", "/volunteer/resources", json.dumps({"name": name, "area": "Mansarovar", "pin": "302020",

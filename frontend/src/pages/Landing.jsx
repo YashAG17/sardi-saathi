@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import ReportForm from '../components/ReportForm';
 import { PinnedNote, Reveal, Ticker } from '../components/Craft';
-import { LiveCounter, SantaParade, WeatherAlert } from '../components/Live';
+import { HelpersBoard, LiveCounter, SantaParade, WeatherAlert } from '../components/Live';
 import { CategoryIcon, Squiggle } from '../components/Icons';
 import { api } from '../lib/api';
 import { CATEGORIES } from '../lib/categories';
@@ -32,7 +32,7 @@ export default function Landing() {
     return () => clearInterval(t);
   }, []);
   const stock = stats?.stock_by_category || {};
-  const ticker = stats ? CATEGORIES.filter((c) => stock[c.key] > 0).map((c) => `${stock[c.key]} ${c.unit} ready`) : [];
+  const ticker = stats ? CATEGORIES.filter((c) => stock[c.key] > 0).map((c) => `${stock[c.key]} ${c.ticker} ready`) : [];
 
   return (
     <>
@@ -69,6 +69,14 @@ export default function Landing() {
         <WeatherAlert />
         <Reveal><LiveCounter stats={stats} /></Reveal>
       </section>
+
+      {stats?.helping?.length > 0 && (
+        <section className="wrap section">
+          <Reveal><h2 className="center">Who's helping</h2>
+            <p className="center muted">Shelters, NGOs and home kitchens on Sardi Saathi that chose to be listed, and what they have handed over this winter.</p></Reveal>
+          <HelpersBoard helping={stats.helping} />
+        </section>
+      )}
 
       {stats?.santas?.length > 0 && (
         <section className="santa-sky">

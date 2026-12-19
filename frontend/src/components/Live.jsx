@@ -134,3 +134,25 @@ export function SantaParade({ santas }) {
     </div>
   );
 }
+
+/* ---------- "Who's helping": one index card per shelter / NGO / home kitchen that opted in */
+export function HelpersBoard({ helping }) {
+  return (
+    <div className="helpers-board">
+      {helping.map((h, i) => {
+        const given = Object.entries(h.given || {}).filter(([, n]) => n > 0);
+        return (
+          <article key={h.name + i} className="helper-card" style={{ '--tilt': [-1.2, 0.8, -0.4, 1.1][i % 4] + 'deg' }}>
+            <span className={'helper-kind k-' + h.kind.toLowerCase().replace(/\s/g, '-')}>{h.kind}</span>
+            <h3>{h.name}</h3>
+            {h.area && <p className="muted small">{h.area}</p>}
+            <p className="helper-given">{given.length
+              ? <>Handed over: {given.map(([k, n]) => `${n} ${catOf(k).ticker}`).join(' · ')}</>
+              : <span className="muted">First delivery coming soon</span>}</p>
+            <p className="helper-shelf"><b>{h.on_shelf}</b> things on the shelf now</p>
+          </article>
+        );
+      })}
+    </div>
+  );
+}

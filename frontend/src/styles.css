@@ -679,3 +679,17 @@ input:focus, textarea:focus, select:focus { outline: 3px solid var(--marigold); 
 .item-status .why { flex-basis: 100%; font-size: 13px; color: var(--muted); padding-left: 4px; }
 .desc-hints { margin: 4px 0 6px; padding-left: 18px; font-size: 13px; color: var(--muted); }
 .count-warn { margin: 6px 0 0; padding: 6px 10px; background: #fff4d6; border-left: 4px solid var(--marigold); font-size: 13px; color: #1f2a37; }
+
+/* "Who's helping" board */
+.helpers-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 270px)); justify-content: center; gap: 18px; margin-top: 18px; }
+.helper-card { background: var(--card); border: 1.5px solid var(--line, #1f2a37); padding: 14px 16px 12px; transform: rotate(var(--tilt)); box-shadow: 3px 4px 0 rgba(31, 42, 55, .15);
+  background-image: repeating-linear-gradient(transparent 0 25px, rgba(60, 110, 158, .12) 25px 26px); color: #1f2a37; }
+.helper-card h3 { margin: 6px 0 2px; font-size: 19px; }
+.helper-kind { display: inline-block; font: 700 11px var(--sans); letter-spacing: .06em; text-transform: uppercase; padding: 2px 8px; border-radius: 3px; color: #fff; background: #3c6e9e; }
+.helper-kind.k-ngo { background: #2f6b4f; }
+.helper-kind.k-home-kitchen { background: #e3a018; color: #1f2a37; }
+.helper-kind.k-shelter { background: #6b4c9a; }
+.helper-given { margin: 8px 0 4px; font-size: 14px; }
+.helper-shelf { margin: 0; font-size: 13px; color: #4a5566; }
+[data-theme="dark"] .helper-card { --card: #fffdf8; }
+[data-theme="dark"] .helper-card .muted { color: #5f6b7c; }
