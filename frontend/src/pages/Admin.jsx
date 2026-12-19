@@ -18,7 +18,7 @@ const PROOF_LABEL = { pending: 'Proof not checked', verified: 'Proof checked ✓
 function ProofViewer({ c, onClose, onAct }) {
   const [proof, setProof] = useState(null);
   const [error, setError] = useState('');
-  const [whys, setWhys] = useState({}); // {case_id: {reason, note}} for crossed items
+  const [note, setNote] = useState('');
   useEffect(() => {
     api(`/admin/cases/${c.case_id}/proof`).then(setProof).catch((e) => setError(e.message));
     const esc = (e) => e.key === 'Escape' && onClose();
