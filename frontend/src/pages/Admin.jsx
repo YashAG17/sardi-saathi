@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PinnedNote, RouteLine, SplitFlap, Stamp, StockStack, TagLabel } from '../components/Craft';
 import { Empty, Loading, Pill } from '../components/UI';
-import { MOVING, ago, api, peopleText, shownStatus } from '../lib/api';
+import { DECLINE_REASONS, MOVING, ago, api, declineText, peopleText, shownStatus } from '../lib/api';
 import { WeatherAlert } from '../components/Live';
 import { WARMTH_FIRST, isColdNight, useWeather } from '../lib/weather';
 import { CATEGORIES, catOf, qtyText } from '../lib/categories';
@@ -18,7 +18,7 @@ const PROOF_LABEL = { pending: 'Proof not checked', verified: 'Proof checked ✓
 function ProofViewer({ c, onClose, onAct }) {
   const [proof, setProof] = useState(null);
   const [error, setError] = useState('');
-  const [note, setNote] = useState('');
+  const [whys, setWhys] = useState({}); // {case_id: {reason, note}} for crossed items
   useEffect(() => {
     api(`/admin/cases/${c.case_id}/proof`).then(setProof).catch((e) => setError(e.message));
     const esc = (e) => e.key === 'Escape' && onClose();
@@ -73,7 +73,7 @@ function planText(c) {
 }
 
 /** One row of the checklist: tick = send what is there, cross = decline, blank = decide later. */
-function ItemRow({ c, mark, setMark, onAct, working }) {
+function ItemRow({ c, mark, setMark, why, setWhy, onAct, working }) {
   const [fixing, setFixing] = useState(false);
   const open = isOpen(c);
   const asked = Number(c.quantity_asked || 0) > Number(c.quantity) ? ` (part of ${c.quantity_asked})` : '';
@@ -89,7 +89,18 @@ function ItemRow({ c, mark, setMark, onAct, working }) {
         <div className="note-top"><span><TagLabel need={c.need} /> <b>{qtyText(c.quantity, c.need)}</b>{asked}</span><Pill status={shownStatus(c)} /></div>
         {open && <p className="meta plan-line">{planText(c)}</p>}
         {!open && c.volunteer_name && c.status !== 'declined' && <p className="meta">🛵 {c.volunteer_name}{c.resource_name ? ' from ' + c.resource_name : ''}</p>}
-        {c.status === 'declined' && <p className="meta">Not sent{c.decline_note ? ': ' + c.decline_note : ''}</p>}
+        {c.status === 'declined' && <p className="meta">Reason: {declineText(c)}</p>}
+        {open && mark === 'decline' && (
+          <div className="why-row">
+            <select value={why.reason || ''} onChange={(e) => setWhy({ ...why, reason: e.target.value })} aria-label="Why not send it?" required>
+              <option value="" disabled>Why not send it? (the reporter sees this)</option>
+              {DECLINE_REASONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+            <input maxLength={200} value={why.note || ''} onChange={(e) => setWhy({ ...why, note: e.target.value })}
+              placeholder={why.reason === 'other' ? 'Write the reason' : 'Add a note (optional)'} />
+            <small className="muted">Only out of stock? Tick it instead: it waits and is sent when stock arrives.</small>
+          </div>
+        )}
         {open && <button type="button" className="linklike small" onClick={() => setFixing(!fixing)}>Wrong kind?</button>}
         {fixing && (
           <div className="fix-row">
@@ -111,7 +122,7 @@ function ReportNote({ items, i, onAct, working, warmthFirst }) {
   const head = items.find((c) => (c.proof || []).length) || items[0];
   const openItems = items.filter(isOpen);
   const [marks, setMarks] = useState({});
-  const [note, setNote] = useState('');
+  const [whys, setWhys] = useState({}); // {case_id: {reason, note}} for crossed items
   const [stamped, setStamped] = useState(false);
   const [viewing, setViewing] = useState(false);
   const markOf = (c) => (c.case_id in marks ? marks[c.case_id] : 'send'); // ticked by default
@@ -121,10 +132,13 @@ function ReportNote({ items, i, onAct, working, warmthFirst }) {
   const proofStatus = items.some((c) => c.proof_status === 'rejected') ? 'rejected' : proofOk ? 'verified' : 'pending';
   const checks = (items.find((c) => (c.checks || []).length) || {}).checks || [];
   const groupId = head.group_id || head.case_id;
+  const missingWhy = decline.some((id) => { const w = whys[id] || {}; return !w.reason || (w.reason === 'other' && !(w.note || '').trim()); });
   const decide = async () => {
     const parts = [send.length && `${send.length} sent`, decline.length && `${decline.length} declined`].filter(Boolean).join(', ');
-    if (await onAct(groupId, `/admin/reports/${groupId}/decide`, `Done: ${parts}. The reporter got a message for each item.`, { send, decline, note })) {
-      setStamped(true); setMarks({}); setNote('');
+    const reasons = Object.fromEntries(decline.map((id) => [id, (whys[id] || {}).reason || '']));
+    const notes = Object.fromEntries(decline.map((id) => [id, ((whys[id] || {}).note || '').trim()]));
+    if (await onAct(groupId, `/admin/reports/${groupId}/decide`, `Done: ${parts}. The reporter got a message for each item.`, { send, decline, reasons, notes })) {
+      setStamped(true); setMarks({}); setWhys({});
     }
   };
   const status = openItems.length ? (openItems.every((c) => c.waiting) ? 'waiting' : 'open') : shownStatus(items[0]);
@@ -149,20 +163,20 @@ function ReportNote({ items, i, onAct, working, warmthFirst }) {
       </button>
       <ul className="item-list">
         {items.map((c) => <ItemRow key={c.case_id} c={c} mark={markOf(c)} onAct={onAct} working={working}
-          setMark={(m) => setMarks({ ...marks, [c.case_id]: m })} />)}
+          setMark={(m) => setMarks({ ...marks, [c.case_id]: m })}
+          why={whys[c.case_id] || {}} setWhy={(w) => setWhys({ ...whys, [c.case_id]: w })} />)}
       </ul>
       {items.length === 1 && <RouteLine history={items[0].history} status={items[0].status} />}
       {openItems.length > 0 && head.proof_status !== 'rejected' && (
         <div className="decide-box">
-          {decline.length > 0 && <input placeholder="Why not sent? The reporter sees this (optional)" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />}
           <div className="actions">
             {!proofOk && <button className="btn btn-ink sm" disabled={working} onClick={() => setViewing(true)}>Check proof</button>}
-            <button className="btn btn-stamp" disabled={working || (!send.length && !decline.length) || (send.length > 0 && !proofOk)}
-              title={send.length && !proofOk ? 'Check the proof first' : ''} onClick={decide}>
+            <button className="btn btn-stamp" disabled={working || (!send.length && !decline.length) || (send.length > 0 && !proofOk) || missingWhy}
+              title={send.length && !proofOk ? 'Check the proof first' : missingWhy ? 'Pick a reason for each crossed item' : ''} onClick={decide}>
               {working ? 'Stamping…' : [send.length && `Send ${send.length}`, decline.length && `decline ${decline.length}`].filter(Boolean).join(', ') || 'Tick or cross'}
             </button>
           </div>
-          <small className="muted">✓ sends what is in stock now (split over NGOs if needed); anything missing waits and the reporter is told. ✗ declines it with your note.</small>
+          <small className="muted">✓ sends what is in stock now (split over NGOs if needed); anything missing waits and the reporter is told. ✗ means not sent: pick a reason, the reporter sees it.</small>
         </div>
       )}
       <Stamp show={stamped} text="Decided" color="#b4442f" />

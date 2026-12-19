@@ -111,6 +111,24 @@ def id_list(value, what):
     return list(dict.fromkeys(value))
 
 
+# why an item was not sent: (short label, what it means for the reporter, what they can do next).
+# "No stock" is deliberately not here: an item without stock is ticked and waits instead.
+DECLINE_REASONS = {
+    "already_helped": ("already helped", "Someone has already given this to them.", "Nothing more is needed from you."),
+    "duplicate": ("reported twice", "The same need is already on the board from another report.",
+                  "You can follow it there; nothing is lost."),
+    "not_found": ("place not found", "The volunteer could not find the place or reach anyone there.",
+                  "Report again with a landmark, a map pin or your phone number."),
+    "outside_area": ("outside Jaipur", "Sardi Saathi can only deliver inside Jaipur for now.",
+                     "Please ask a local shelter or NGO."),
+    "not_suitable": ("not the right help", "This is better handled by someone else (for example a hospital or the police).",
+                     "If it is urgent, call 112."),
+    "too_much": ("amount too large", "The amount asked does not match the number of people we could confirm.",
+                 "Report again with the right count and we will send it."),
+    "other": ("see note", "", "You can report again if it is still needed."),
+}
+
+
 class StockMoved(Exception):
     """Someone took stock between reading it and writing: plan again with fresh numbers."""
 
@@ -132,6 +150,14 @@ def decide_report(event, body, params):
         raise ApiError(400, "An item cannot be both sent and declined")
     note = str(body.get("note") or "").strip()[:200]
     notes = body.get("notes") if isinstance(body.get("notes"), dict) else {}
+    reasons = body.get("reasons") if isinstance(body.get("reasons"), dict) else {}
+    for cid in decline:  # every "not sent" carries a reason the reporter can understand
+        code = reasons.get(cid) or body.get("reason")
+        if code not in DECLINE_REASONS:
+            raise ApiError(400, "Pick a reason for each item you are not sending")
+        if code == "other" and not str(notes.get(cid) or note).strip():
+            raise ApiError(400, "Write a short reason when you pick Other")
+        reasons[cid] = code
     for attempt in range(3):
         cases = report_cases(params.get("id", ""))
         for cid in send + decline:
@@ -143,7 +169,7 @@ def decide_report(event, body, params):
         if any(cases[cid].get("proof_status") != "verified" for cid in send):
             raise ApiError(409, "Look at the proof and mark it genuine before sending anything")
         try:
-            return 200, decide_once(cases, send, decline, note, notes, admin)
+            return 200, decide_once(cases, send, decline, note, notes, reasons, admin)
         except StockMoved:
             print("decide retry", params.get("id"), attempt)
     raise ApiError(409, "Stock changed while you were deciding. Refresh and try again.")
@@ -153,7 +179,7 @@ DROP_ON_COPY = ("resource_id", "resource_name", "volunteer_id", "volunteer_name"
                 "checks", "plan", "short", "decline_note", "group_cases")
 
 
-def decide_once(cases, send, decline, note, notes, admin):
+def decide_once(cases, send, decline, note, notes, reasons, admin):
     t, used, lines, outcome = now(), {}, {}, []
     for cid in send:
         c = cases[cid]
@@ -235,15 +261,17 @@ def decide_once(cases, send, decline, note, notes, admin):
     for cid in decline:
         c = cases[cid]
         why = str(notes.get(cid) or note).strip()[:200]
+        code = reasons[cid]
         add({"Update": {"TableName": cases_tbl, "Key": {"case_id": cid},
-                        "UpdateExpression": "SET #s = :d, decline_note = :n, decided_by = :by, "
-                                            "history = list_append(history, :h) REMOVE waiting",
+                        "UpdateExpression": "SET #s = :d, decline_note = :n, decline_reason = :r, declined_at = :t, "
+                                            "decided_by = :by, history = list_append(history, :h) REMOVE waiting",
                         "ConditionExpression": open_cond, "ExpressionAttributeNames": {"#s": "status"},
-                        "ExpressionAttributeValues": {":d": "declined", ":n": why, ":by": admin["user_id"],
+                        "ExpressionAttributeValues": {":d": "declined", ":n": why, ":r": code, ":t": t,
+                                                      ":by": admin["user_id"],
                                                       ":h": [{"status": "declined", "at": t}], **open_vals}}},
             "case")
         report.append({"case_id": cid, "need": c.get("need"), "asked": int(c.get("quantity") or 0), "sent": 0,
-                       "short": 0, "parts": [], "declined": True, "note": why})
+                       "short": 0, "parts": [], "declined": True, "note": why, "reason": code})
 
     any_case = cases[(send + decline)[0]]
     deliveries = []
@@ -301,9 +329,10 @@ def tell_reporter(case, report):
     for r in report:
         name, asked = label(r["need"]), amount(r["asked"], r["need"])
         if r["declined"]:
-            notify(who, "%s: not sent" % name, r.get("note") or
-                   "A coordinator decided not to send %s for this report. You can report again if it is still needed."
-                   % asked, r["case_id"])
+            why = DECLINE_REASONS[r["reason"]]
+            notify(who, "%s: not sent (%s)" % (name, why[0]),
+                   "%s%s %s" % (why[1], (" Coordinator's note: " + r["note"] + ".") if r.get("note") else "", why[2]),
+                   r["case_id"])
         elif r["sent"] and not r["short"] and len(r["parts"]) == 1:
             p = r["parts"][0]
             notify(who, "Approved: %s will bring %s" % (p["volunteer_name"], asked),

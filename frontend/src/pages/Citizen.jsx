@@ -3,7 +3,7 @@ import ReportForm from '../components/ReportForm';
 import { PinnedNote, RouteLine, TagLabel } from '../components/Craft';
 import Tracker from '../components/Tracker';
 import { Empty, Loading, Pill } from '../components/UI';
-import { MOVING, ago, api, peopleText, shownStatus } from '../lib/api';
+import { MOVING, ago, api, declineText, peopleText, shownStatus } from '../lib/api';
 import { qtyText } from '../lib/categories';
 import { useSession } from '../lib/session';
 import { useToast } from '../lib/toast';
@@ -14,7 +14,7 @@ const PROOF_TEXT = { pending: 'waiting for a coordinator to check', verified: 'c
 /** What happened to one item, in plain words. */
 function itemWhy(r) {
   const of = Number(r.quantity_asked || 0) > Number(r.quantity) ? ` (part of ${r.quantity_asked})` : '';
-  if (r.status === 'declined') return 'Not sent' + (r.decline_note ? `: ${r.decline_note}` : '. You can report again if it is still needed.');
+  if (r.status === 'declined') return `Reason: ${declineText(r)}`;
   if (r.status === 'rejected') return r.proof_note ? `Closed: ${r.proof_note}` : 'Closed: the proof could not be confirmed.';
   if (r.status === 'cancelled') return 'You took it off the board.';
   if (r.waiting) return 'No stock nearby yet. It stays on the board and is sent as soon as someone adds some.';

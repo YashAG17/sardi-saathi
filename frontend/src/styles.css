@@ -708,3 +708,7 @@ input:focus, textarea:focus, select:focus { outline: 3px solid var(--marigold); 
 .pc-dots button { width: 9px; height: 9px; padding: 0; border-radius: 50%; border: 1.5px solid var(--ink); background: transparent; cursor: pointer; }
 .pc-dots button.on { background: var(--brick); border-color: var(--brick); }
 @media (prefers-reduced-motion: reduce) { .pc-slide { transition: none; } }
+.why-row { display: grid; gap: 4px; margin-top: 6px; }
+.why-row select, .why-row input { width: 100%; font: 14px var(--sans); padding: 5px 6px; }
+.why-row small { font-size: 12px; }
+.photo-section { padding-top: 24px; }

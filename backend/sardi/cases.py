@@ -204,7 +204,7 @@ def public_view(case):
     keep = ("case_id", "people", "need", "quantity", "area", "pin", "status", "resource_name",
             "parsed_by", "ai_need", "created", "history", "text", "proof_status", "group_id",
             "contact", "lat", "lng", "volunteer_name", "eta_at", "tracker", "tracker_start", "proof_note",
-            "quantity_asked", "waiting", "decline_note", "split_from", "delivery_id")
+            "quantity_asked", "waiting", "decline_note", "decline_reason", "declined_at", "split_from", "delivery_id")
     out = {k: case[k] for k in keep if k in case}
     out["proof_count"] = len(case.get("proof") or [])
     out["group_size"] = len(case.get("group_cases") or [1])

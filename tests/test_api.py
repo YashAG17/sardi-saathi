@@ -545,9 +545,9 @@ def test_area_is_not_made_of_cold_words(text, area):
 
 # ----------------------------------------------------------------- v7: one decision per report
 
-def decide(report_id, send=(), decline=(), note="", user=ADMIN):
-    return call("POST", "/admin/reports/{id}/decide", {"send": list(send), "decline": list(decline), "note": note},
-                user, id=report_id)
+def decide(report_id, send=(), decline=(), note="", user=ADMIN, reason="other"):
+    return call("POST", "/admin/reports/{id}/decide", {"send": list(send), "decline": list(decline), "note": note,
+                                                       "reasons": {i: reason for i in decline}}, user, id=report_id)
 
 
 def test_big_need_is_split_over_two_ngos_and_the_rest_waits():
@@ -603,9 +603,9 @@ def test_tick_and_cross_items_one_trip_per_volunteer_and_a_message_each():
     assert {c["need"]: c["status"] for c in mine}["blankets"] == "delivered"
     titles = " | ".join(i["title"] for i in inbox(CITIZEN)["items"])
     for words in ("Approved: Asha will bring 6 meals", "Approved: Asha will bring 6 blankets",
-                  "Medicine: no stock nearby yet", "Hygiene kit: not sent", "6 meals + 6 blankets"):
+                  "Medicine: no stock nearby yet", "Hygiene kit: not sent (see note)", "6 meals + 6 blankets"):
         assert words in titles, titles
-    assert decide(r["group_id"], decline=[ids["food"]])[0] == 409  # already decided
+    assert decide(r["group_id"], decline=[ids["food"]], reason="duplicate")[0] == 409  # already decided
 
 
 def test_decide_needs_genuine_proof_and_items_of_that_report():
@@ -616,7 +616,13 @@ def test_decide_needs_genuine_proof_and_items_of_that_report():
     assert decide(r["group_id"], send=["someone-else"])[0] == 404
     assert decide(r["group_id"])[0] == 400
     assert decide(r["group_id"], send=[r["case_id"]], user=CITIZEN)[0] == 403
-    assert decide(r["group_id"], decline=[r["case_id"]], note="duplicate")[0] == 200  # declining needs no proof
+    assert decide(r["group_id"], decline=[r["case_id"]], reason="")[0] == 400  # a reason is required
+    assert decide(r["group_id"], decline=[r["case_id"]], reason="other")[0] == 400  # Other needs a note
+    assert decide(r["group_id"], decline=[r["case_id"]], reason="duplicate")[0] == 200  # declining needs no proof
+    _, mine = call("GET", "/citizen/reports", user=CITIZEN)
+    assert mine[0]["decline_reason"] == "duplicate" and mine[0]["declined_at"]
+    assert any("not sent (reported twice)" in i["title"] and "already on the board" in i["body"]
+               for i in inbox(CITIZEN)["items"])
 
 
 def test_phone_must_be_ten_digits():

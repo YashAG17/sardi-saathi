@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import ReportForm from '../components/ReportForm';
-import { PinnedNote, Reveal, Ticker } from '../components/Craft';
+import { PinnedNote, Reveal } from '../components/Craft';
+import PhotoCarousel, { PHOTOS } from '../components/PhotoCarousel';
 import { HelpersBoard, LiveCounter, SantaParade, WeatherAlert } from '../components/Live';
 import { CategoryIcon, Squiggle } from '../components/Icons';
 import { api } from '../lib/api';
@@ -32,7 +33,6 @@ export default function Landing() {
     return () => clearInterval(t);
   }, []);
   const stock = stats?.stock_by_category || {};
-  const ticker = stats ? CATEGORIES.filter((c) => stock[c.key] > 0).map((c) => `${stock[c.key]} ${c.ticker} ready`) : [];
 
   return (
     <>
@@ -63,7 +63,13 @@ export default function Landing() {
         </div>
       </section>
 
-      <Ticker items={ticker.length ? ['Live from the shelves', ...ticker] : ['Food', 'Blankets', 'Warm clothes', 'Medicine', 'Beds', 'Hygiene kits', 'Baby care']} />
+      {PHOTOS.length > 0 && (
+        <section className="wrap section photo-section">
+          <Reveal><h2 className="center hand">From the field</h2>
+            <p className="center muted">Our college clubs and family, out helping this winter.</p></Reveal>
+          <PhotoCarousel />
+        </section>
+      )}
 
       <section className="wrap section live-section">
         <WeatherAlert />

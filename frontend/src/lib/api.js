@@ -77,3 +77,19 @@ export async function uploadProof(file, kind = 'proof') {
   if (!res.ok) throw new Error('Upload was refused (' + res.status + '). Try a smaller file.');
   return ticket.key;
 }
+
+/** Why an item was not sent (mirrors DECLINE_REASONS in backend/admin_api.py). No "no stock": that waits. */
+export const DECLINE_REASONS = [
+  ['already_helped', 'Already helped by someone else'],
+  ['duplicate', 'Same need already reported'],
+  ['not_found', 'Place not found / no one reachable'],
+  ['outside_area', 'Outside Jaipur'],
+  ['not_suitable', 'Needs other help (hospital, police…)'],
+  ['too_much', 'Amount does not match the people'],
+  ['other', 'Other (write it)'],
+];
+export function declineText(c) {
+  const label = (DECLINE_REASONS.find(([k]) => k === c.decline_reason) || [])[1];
+  if (!label || c.decline_reason === 'other') return c.decline_note || label || 'not given';
+  return label + (c.decline_note ? ` (${c.decline_note})` : '');
+}
