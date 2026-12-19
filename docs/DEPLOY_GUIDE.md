@@ -16,12 +16,12 @@ Open **http://localhost:8000**. Log in with a demo account (password `demo1234`)
 
 | Account | What you can try |
 |---|---|
-| `rohan` (citizen@demo.in) | Report one or several needs with a photo/video, follow them, cancel |
-| `asha` (volunteer@demo.in) | Change stock, move a delivery Picked up → On my way → Delivered, upload a Santa photo (Account) |
-| `kabir` (volunteer) | Second volunteer with warm clothes and food |
-| `admin` (admin@demo.in) | Check proof, approve matches, verify the waiting volunteer "Ravi", see everything |
+| `rohan` (citizen@demo.in) | Report one or several needs with a photo/video, follow each item, watch Asha come, cancel |
+| `asha` (volunteer@demo.in) | Change stock, move a trip Picked up → On my way → Delivered, upload a Santa photo and join the Who's helping board (Account) |
+| `kabir` (volunteer) | Second volunteer with warm clothes, food and blankets |
+| `admin` (admin@demo.in) | Check proof, tick / cross the items of a report (try the Mansarovar bus stand one: blankets split over two helpers), verify the waiting volunteer "Ravi" |
 
-Stop with Ctrl+C. Data resets on every restart. Run the tests with `py -m pytest -q` (47 pass).
+Stop with Ctrl+C. Data resets on every restart. Run the tests with `py -m pytest -q` (48 pass).
 
 **Changing the design?** Install Node.js LTS, then in `frontend\`: `npm install`, then
 `npm run build`, and restart the dev server. (`npm run dev` gives live reload on port 5173
@@ -34,8 +34,8 @@ while `dev_server.py` keeps running.)
 Cost: pennies. Everything is pay-per-request and nothing runs while idle.
 
 ```
-Browser (Amplify) -> API Gateway (Cognito login check) -> 4 Lambdas -> 4 DynamoDB tables
-                                                             \-> Bedrock (Nova Lite)
+Browser (Amplify) -> API Gateway (Cognito login check) -> 4 Lambdas -> 5 DynamoDB tables
+                                                             \-> Bedrock (Nova Lite), S3 (proof photos)
 ```
 
 ### 0. Pick ONE region (Sydney recommended)
@@ -56,7 +56,6 @@ Click the `>_` **CloudShell** icon. Actions > Upload file > `sardi-saathi.zip`. 
 
 ```bash
 unzip -q sardi-saathi.zip && cd sardi-saathi
-sam build
 sam deploy --guided
 ```
 
@@ -70,6 +69,9 @@ sam deploy --guided
 | Disable rollback | `n` |
 | "... has no authentication. Is this okay?" (asked for the public stats route) | `y` |
 | Save arguments to configuration file | `y` |
+
+(`sam build` is not needed: there are no extra Python packages. In CloudShell it can fail on a
+Python 3.13 check, so skip it.)
 
 Type `y` at "Deploy this changeset?". After 3 to 4 minutes you get **Outputs**. Then:
 
@@ -97,19 +99,21 @@ Open the `https://main.xxxx.amplifyapp.com` link.
    Add a second line, e.g. Blankets, 20, same PIN.
 
 ### 6. The demo story (for your video, under 3 minutes)
-1. **Home page:** the cold-wave strip (tonight's low from Open-Meteo), the live "people helped"
-   counter and the Santa parade. "Every Santa is a real delivery."
-2. **Citizen (rohan):** tick **Food** and **Blankets**, set how many of each, 6 people, area + PIN 302017,
-   add a photo. The receipt shows the match. Point at the 🔔: "Your report is on the board".
-3. **Admin:** on a cold night warmth items come first. **Check proof → Looks genuine → Approve & send**.
-   Stock drops in one DynamoDB transaction.
-4. **Volunteer (asha):** Picked up → On my way (pick 15 min) → the citizen's page shows the rider on the
-   road and the ETA, and the 🔔 says "Asha is on the way". Then **Delivered**.
-5. **Home page again:** the counter goes up and a new Santa (with Asha's face if she chose it) joins the parade.
-6. **No-oversell moment:** shelf of 5 blankets, two reports of 3: the second approve says
-   "Not enough blankets left". Stock never goes below zero.
+1. **Home page:** the cold-wave notice (Open-Meteo), the "From the field" photos, the live
+   "people helped" counter, the Who's helping board and the Santa parade. "Every Santa is a real delivery."
+2. **Citizen (rohan):** tick **Food** and **Blankets**, set how many of each and how many people,
+   describe what you see (try a different head count to show the warning), area + PIN, add a photo.
+   Point at the 🔔: "Your report is on the board".
+3. **Admin:** one note for the whole report. **Check proof → Looks genuine.** Read the live plan
+   ("6 from Kabir + 3 from Asha · 6 will wait"). Cross one item and pick a reason, then **Send**.
+   Stock drops in one DynamoDB transaction, split across helpers.
+4. **Citizen again:** each item shows Approved, Waiting for stock or Not sent with "Reason: …",
+   and the 🔔 has a message for each one.
+5. **Volunteer (asha):** one slip with everything for this trip. Picked up → On my way (pick 15 min)
+   → the citizen's page shows the rider and the ETA. Then **Delivered**.
+6. **Home page again:** the counter goes up and a new Santa joins the parade.
 7. Press **Night** for the intro or outro shot.
-8. 10 seconds of the AWS console: Cognito users, the 5 DynamoDB tables, S3 bucket, 4 Lambdas.
+8. 10 seconds of the AWS console: Cognito users, the 5 DynamoDB tables, S3 bucket, 4 Lambdas, Bedrock.
 
 ### When something breaks
 | You see | Fix |
@@ -122,6 +126,15 @@ Open the `https://main.xxxx.amplifyapp.com` link.
 | Photo upload fails on the live site | Re-run `package_frontend.sh` after every deploy; check the file is under 8 MB (videos 25 MB) |
 | `parsed_by: keywords` | Bedrock refused; the log line `bedrock parse failed` says why (usually model/region) |
 | `sam deploy` says a function name already exists | Delete old hand-made Lambdas named `sardi-*`, then deploy again |
+
+### Updating a live deploy
+Upload the new `sardi-saathi.zip` to CloudShell, then:
+```bash
+cp sardi-saathi/samconfig.toml ~/ 2>/dev/null; rm -rf sardi-saathi
+unzip -o sardi-saathi.zip && cp ~/samconfig.toml sardi-saathi/ 2>/dev/null
+cd sardi-saathi && sam deploy && bash scripts/package_frontend.sh
+```
+Download `sardi-saathi/frontend.zip` and drop it in **Amplify > sardi-saathi > Deploy updates**.
 
 ### After the hackathon
 Empty the proof bucket first (S3 > the bucket named `sardi-saathi-proofbucket-…` > Empty), then

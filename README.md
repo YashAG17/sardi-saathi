@@ -1,205 +1,193 @@
 # ❄ Sardi Saathi
 
-**Winter help, matched fast.** Anyone can pin a need to the board, in Hindi, English or Hinglish:
-people who are hungry, cold, sick or without a bed tonight. They pick a category (food, blankets,
-warm clothes, medicine, shelter, hygiene kit, baby care) or just type, and Amazon Bedrock works out
-what is needed. Sardi Saathi matches it to a verified shelter or volunteer with enough of **that
-item** in the same PIN code, a coordinator approves it, and the volunteer marks it delivered. The
-reporter says exactly what is needed (ticked items, how many of each, how many people) and
-watches it travel Reported → Approved → Picked up → On the way → Delivered, with the volunteer's
-ETA and a live position, plus a 🔔 notification at each step.
+**Winter help, matched fast.** Anyone with a verified account can pin a need to the board, in Hindi,
+English or Hinglish: people who are hungry, cold, sick or without a bed tonight. They tick what is
+needed (food, blankets, warm clothes, medicine, shelter, hygiene kit, baby care) with how many of
+each, describe what they see, and add a photo or short video as proof. Amazon Bedrock reads the
+description and checks it against the numbers. A coordinator checks the proof and decides the whole
+report at once with a tick / cross checklist. Ticked items are split across every shelter, NGO or
+home kitchen in the same PIN code that has stock, anything still missing waits for stock, and
+crossed items carry a reason. Each volunteer gets one trip for everything they bring, and the
+reporter follows it Reported → Approved → Picked up → On the way → Delivered, with an ETA, the
+volunteer's live position and a 🔔 message for every item.
 
-Built for **Winter Hacks 2026** (WeMakeDevs x AWS Builder Center).
+Built for **Winter Hacks 2026** (WeMakeDevs x AWS Builder Center). Jaipur only for now.
 
-- Live demo: **https://sardi-saathi.amplify.app** (AWS Amplify, backend in ap-southeast-2 Sydney)
-- API (Amazon API Gateway): `https://pwuze71scf.execute-api.ap-southeast-2.amazonaws.com` (try `/public/stats`)
-- Demo video: *(add YouTube link)*
+- Live demo: **https://sardi-saathi.amplify.app** (AWS Amplify; backend in `ap-southeast-2` Sydney)
+- API (Amazon API Gateway): `https://pwuze71scf.execute-api.ap-southeast-2.amazonaws.com` (open `/public/stats` for live JSON)
+- Demo video: *(YouTube link coming)*
 
 ![Home page](docs/screenshot-home.png)
 
-![Coordinator desk](docs/screenshot-admin.png)
+![Coordinator desk: one report, one checklist](docs/screenshot-admin.png)
 
-## Design
+| Reporter | Volunteer |
+|---|---|
+| ![My reports](docs/screenshot-citizen.png) | ![Delivery slips](docs/screenshot-volunteer.png) |
 
-The look is a winter relief camp: a cork noticeboard with pinned paper notes, luggage tags for
-categories, a railway split-flap board for the day's count, a rubber stamp for approvals, delivery
-slips with barcodes, and light snowfall. Interaction ideas (click sparks, split-flap counters,
-marquee) are inspired by [React Bits](https://reactbits.dev); the code is our own.
+## What is on the site
 
-## Who it helps
+**Home page (no login)**
+- Cold-wave and air-quality notice for tonight (Open-Meteo).
+- "From the field": a rotating carousel of our own team's photos (Team Ek Prayas, Ek Muskan).
+- Live counter: people helped, things handed over, on the way right now, still waiting, helpers with stock (refreshes every 10 s).
+- **Who's helping**: the shelters, NGOs and home kitchens that chose to be listed, with what each has handed over and what is on their shelf now.
+- **Santa aaye, tohfe laaye**: every finished delivery becomes a Santa in a parade. It says "A Santa" unless the volunteer opts in to show their first name and photo.
+- What can be asked for, with live stock per category, and how a request travels.
 
-Night-shelter teams, community kitchens, NGOs and student volunteers helping homeless and poor
-families through North Indian winters: meals, blankets, warm clothes, medicine and beds.
-Today requests arrive as scattered WhatsApp messages, stock lives in someone's head, and the same
-bundle or meal gets promised to two families.
-
-## Three portals, one login (Amazon Cognito)
+**Three portals, one login (Amazon Cognito)**
 
 | Portal | Who | Can do |
 |---|---|---|
-| **Public** | anyone, no login | Live impact numbers only. Reporting and donating need an account |
-| **Citizen** | signed-in reporters | Report with photo/video proof, track each report (Reported → Matched → On the way → Delivered), cancel |
-| **Volunteer** | verified shelters / volunteers | Keep a shelf of stock per category (+/−, pause), see and complete assigned deliveries |
-| **Admin** | coordinators (Cognito group `admin`) | Check proof (genuine / fake), approve matches, re-match, fix a wrong category, verify or reject volunteers, see all data |
+| **Citizen** | signed-in reporters | Report up to 4 things at once with photo/video proof, follow each item (approved, waiting for stock, not sent + reason), watch the volunteer come, cancel what is not sent yet |
+| **Volunteer** | shelters, NGOs, home kitchens, volunteers (verified by a coordinator) | Keep a shelf of stock per category (+/−, pause), see one delivery slip per trip, move it Picked up → On my way (ETA) → Delivered, share live location, opt in to the Santa parade and the Who's helping board |
+| **Admin** | coordinators (Cognito group `admin`) | Check proof (genuine / fake), decide each report with a tick / cross checklist, fix a wrong category, verify or reject volunteers, see shelves and deliveries |
 
-New volunteer accounts stay **pending until a coordinator verifies them**, so nobody can pose as a
-shelter. Reporting a need also needs a verified account, and every report carries **at least one
-photo or short video as proof**. A coordinator looks at it and marks it genuine (then it can be
-approved) or fake (the report is closed). This keeps fake requests off the board.
+People sign up with a username and log in with it or their verified email. New volunteer accounts
+stay **pending until a coordinator verifies them**, so nobody can pose as a shelter. Day / Night
+switch: night is a light-blue winter night with a moon, stars, heavier snow and a "Shubh raatri" greeting.
 
-### Proof photos and videos (Amazon S3)
+## How a report is decided
 
-- The browser asks the citizen Lambda for an upload ticket: a **presigned POST** that is valid for
-  5 minutes, only for that user's folder, only for the declared type (JPG, PNG, WebP, MP4, WebM, MOV)
-  and size (photos 8 MB, videos 25 MB). The file goes **straight from the phone to S3**, not through Lambda.
-- The report only accepts keys in the reporter's own folder that really exist in S3.
-- The bucket is private (all public access blocked, encrypted, HTTPS only). Coordinators get
-  **10-minute links** to look; each look is logged in CloudWatch. Files are **deleted after 30 days**.
-- Approving is impossible until the proof is marked genuine: the check is part of the same
-  DynamoDB transaction that takes the stock.
-- Reporters are asked to show the place and what is needed, not faces.
-
-## Architecture
-
-```
- React site (AWS Amplify Hosting)
-   -> Amazon Cognito (sign-up, email verification, sign-in, groups)
-   -> Amazon API Gateway HTTP API  (JWT authorizer checks the Cognito token, rate limiting)
-        -> Lambda sardi-public     -> Cases, Resources, Deliveries, Users (read only): live counter, Santa parade
-        -> Lambda sardi-citizen    -> Users, Cases, Bedrock, S3 upload tickets
-        -> Lambda sardi-volunteer  -> Resources, Deliveries, Cases
-        -> Lambda sardi-admin      -> all five tables, S3 proof (read links)
-   -> Amazon S3 (private proof bucket): browser uploads photos/videos with presigned POST
-   -> Amazon DynamoDB: Users, Cases (GSI by reporter), Resources (GSI by owner), Deliveries (GSI by volunteer),
-                       Notifications (per-user inbox)
-   -> Open-Meteo (free public weather + air quality API, called from the browser): cold-wave alert
-   -> Amazon Bedrock (Nova Lite): free text -> {people, need, area, pin}
-```
-
-Each portal is its own Lambda with **its own least-privilege IAM role**, so the public endpoint
-physically cannot touch user records and a volunteer function cannot change user roles.
-
-### One report, one decision (tick and cross)
-
-A reporter can tick up to 4 things at once (for example food + blankets + medicine). The
-coordinator sees **one note per report** with a checklist: ✓ send what is in stock, ✗ decline (with
-a note the reporter sees). One proof check covers the whole report.
-
-- **Split across NGOs.** If 20 blankets are needed and NGO 1 has 5 and NGO 2 has 7, both are sent
-  (12) and the other 8 stay on the board as "waiting for stock". Nothing is declined just because
-  stock is short. When someone adds stock in that PIN, coordinators get a 🔔.
-- **One trip per volunteer.** Everything one volunteer gives for a report goes on one delivery slip.
-- **A message for each item**: "Blankets: 12 of 20 on the way (5 from NGO1, 7 from NGO2), 8 waiting",
-  "Medicine: not sent: doctor camp tomorrow", and so on.
-- **Words vs numbers.** The description box asks what you see, how many people and what they need.
-  Bedrock (or the keyword reader) pulls the head count and amounts out of the words; if they differ
-  from the form, or the amount looks too small or too big for the number of people, the coordinator
-  sees a warning on the note. The form shows the same hint while typing.
-- Phone numbers are exactly 10 digits (Indian mobile, a +91 prefix is accepted and removed).
-
-### Exact needs, live tracking and notifications
-
-- The report form has ticked item tags, each with a "how many" counter, plus a required number of
-  people, area/landmark, PIN, an optional phone and an optional "use my location" pin.
-- Volunteers move a delivery **Picked up → On my way (ETA) → Delivered**. Each step is one DynamoDB
-  transaction on the delivery and the case together. While on the way, their phone can share its
-  position every 20 seconds and the reporter sees a small road map with the ETA.
-- Everyone has a 🔔 inbox (Notifications table): new report, proof checked, approved, on the way,
-  delivered. With browser permission it also pops up a desktop notification.
-- No OTP on purpose: this is help, not a shop.
-
-### Live counter, Santa parade and cold-wave alert
-
-- The home page shows **people helped**, items delivered and helpers on the way, refreshed every 10 seconds.
-- Each delivery becomes a Santa in the "Santa aaye, tohfe laaye" parade. Volunteers can upload their
-  own photo and choose to show their face on the Santa (off by default).
-- A railway-notice strip shows tonight's low, feels-like temperature and air quality from
-  **Open-Meteo**. On a cold night, coordinators see warmth items (blankets, shelter, warm clothes) first.
-
-### Usernames and night mode
-
-People pick a username at sign-up and log in with it or their verified email (Cognito username +
-email alias). The site has a Day / Night switch: night is a light-blue winter night with a moon,
-stars, heavier snowfall and a "Shubh raatri" greeting. The choice is remembered on the device.
-
-### Categories
-
-Seven categories, each with its own unit: food (meals), blankets, warm clothes (sets), medicine
-(kits), shelter (beds), hygiene kits and baby care kits. The reporter can choose one; if they don't,
-Bedrock (or the keyword fallback) picks it from their words. Stock lines belong to one category, and
-matching only looks at stock of the same category and PIN code. A coordinator can fix a wrong
-category with one click, which re-runs the match.
+1. **Report.** The form asks which things are needed and how many of each, how many people, a
+   description (what you see, how many people and who, what they need), area and PIN, an optional
+   10-digit phone number and an optional map pin, and 1 to 3 photos/videos.
+2. **Words vs numbers.** Bedrock (Nova Lite) reads the description: people, needs, how many of each,
+   area, PIN. If the words and the form disagree ("description says 12 people, form says 15"), or an
+   amount looks too small or too big for the number of people, or something written was not ticked,
+   the coordinator sees a warning on the note. The form shows the same hint while typing.
+3. **Proof.** The coordinator opens the photos (10-minute private links) and marks them genuine or fake.
+   Fake closes the report. One proof check covers every item of the report.
+4. **Tick / cross.** One note per report lists every item with a live plan, for example
+   "6 from Rotaract van (Kabir) + 3 from Mansarovar Seva Kendra (Asha) · 6 blankets will wait for stock".
+   - ✓ **Send** takes what is in stock now, split across helpers (biggest first). If 20 are needed
+     and NGO 1 has 5 and NGO 2 has 7, both are sent and the other 8 stay on the board as
+     "waiting for stock". Nothing is declined because stock is short; when someone adds stock in
+     that PIN, coordinators get a 🔔.
+   - ✗ **Not sent** needs a reason: already helped, reported twice, place not found, outside Jaipur,
+     needs other help (hospital, police), amount does not match, or Other with a note. The reporter
+     sees "Reason: …" under that item.
+5. **One trip per volunteer.** Everything one volunteer brings for a report goes on one delivery slip,
+   and all its items move together.
+6. **A message for each item**, for example "Blankets: 9 of 15 on the way (6 from Rotaract van,
+   3 from Mansarovar Seva Kendra), 6 waiting" or "Medicine: not sent (outside Jaipur)".
 
 ### The hard part: never promising the same thing twice
 
 Deciding a report is **one DynamoDB transaction**: every ticked item moves `open → approved` only if
 it is still open and its proof was marked genuine, every stock line drops only if enough remain,
-pieces that come from other NGOs and the "still waiting" rest are created only once, and one
-delivery per volunteer is written. All of it happens or none does. If someone else took stock in
-the meantime, the plan is worked out again with fresh numbers (up to 3 times). A test fires six
-approvals in parallel against stock for three people and checks stock never goes below zero and
+the pieces that come from other helpers and the "still waiting" rest are created only once, and one
+delivery per volunteer is written. All of it happens or none does. If someone else took stock in the
+meantime, the plan is worked out again with fresh numbers (up to 3 times). A test fires six
+approvals in parallel against stock for three people and checks that stock never goes below zero and
 never more is sent than there was.
 
-If Bedrock is unavailable, a built-in Hindi / Hinglish keyword parser takes over, so a report is never lost.
+If Bedrock is unavailable, a built-in Hindi / Hinglish keyword reader takes over, so a report is never lost.
+
+## Architecture
+
+```
+ React site (AWS Amplify Hosting)
+   -> Amazon Cognito (sign-up, email verification, username or email sign-in, admin group)
+   -> Amazon API Gateway HTTP API  (JWT authorizer checks the Cognito token, rate limiting)
+        -> Lambda sardi-public     -> read only: live counter, Santa parade, Who's helping board
+        -> Lambda sardi-citizen    -> profile, reports, Bedrock, S3 upload tickets, notifications
+        -> Lambda sardi-volunteer  -> my stock, my trips, live location
+        -> Lambda sardi-admin      -> proof check, tick/cross decision (one transaction), volunteers
+   -> Amazon DynamoDB: Users, Cases (GSI by reporter), Resources (GSI by owner),
+                       Deliveries (GSI by volunteer), Notifications (per-user inbox)
+   -> Amazon S3 (private proof bucket): browser uploads photos/videos with a presigned POST
+   -> Amazon Bedrock (Nova Lite): free text -> {people, needs, amounts, area, pin}
+   -> Amazon CloudWatch Logs: errors, proof views (audit), refused transactions
+   -> Open-Meteo (free public weather + air quality API, called from the browser)
+```
+
+Each portal is its own Lambda with **its own least-privilege IAM role**, so the public endpoint
+cannot change anything and a volunteer function cannot change user roles. Everything is in one
+AWS SAM template (`template.yaml`).
+
+### Proof photos and videos (Amazon S3)
+
+- The browser asks the citizen Lambda for an upload ticket: a **presigned POST** valid for
+  5 minutes, only for that user's folder, only for the declared type (JPG, PNG, WebP, MP4, WebM, MOV)
+  and size (photos 8 MB, videos 25 MB). The file goes **straight from the phone to S3**, not through Lambda.
+- A report only accepts keys in the reporter's own folder that really exist in S3.
+- The bucket is private (public access blocked, encrypted, HTTPS only). Coordinators get
+  10-minute links; each look is logged in CloudWatch. Files are **deleted after 30 days**.
+
+### Categories
+
+Seven categories, each with its own unit: food (meals), blankets, warm clothes (sets), medicine
+(kits), shelter (beds), hygiene kits and baby care kits. Stock lines belong to one category and one
+PIN code; a stock line can be a shelter, an NGO store, a home kitchen or a volunteer's own stock.
 
 ## Privacy by design
 
-No names or faces of people in need are collected. A report holds a head count, the items, an
-area and a PIN code; a phone number and a map pin are optional and only shown to the coordinator and
-the assigned volunteer. Volunteer faces appear on the home page only if the volunteer opts in. Volunteer phone numbers are visible only to coordinators.
-Citizens never see volunteer IDs.
+No names or faces of people in need are collected; reporters are asked to show the place and what is
+needed, not faces. A report holds a head count, the items, a description, an area and a PIN code. A
+phone number and a map pin are optional and only shown to the coordinator and the assigned volunteer.
+The volunteer's live position is cleared when the delivery is done. Volunteer names and photos appear
+on the home page only if they opt in, and a group appears on the Who's helping board only if it opts
+in. Citizens never see volunteer IDs. The home-page photos come from our own team; a car number
+plate in them is blurred.
 
 ## Run locally (no AWS account needed)
 
 ```bash
 pip install -r requirements-dev.txt
-python local/dev_server.py     # http://localhost:8000  demo logins, password demo1234:
-                               # log in as rohan / asha / kabir / admin (password demo1234)
-pytest -q                      # 41 tests
+python local/dev_server.py     # http://localhost:8000 with fake AWS (moto) and demo data
+pytest -q                      # 48 tests
 ```
 
-Frontend development: `cd frontend && npm install && npm run dev` (proxies to the dev server).
+Demo logins (password `demo1234`): `rohan` (reporter), `asha` and `kabir` (volunteers), `admin`
+(coordinator). On Windows use `py` instead of `python`. The site is prebuilt in `frontend/dist`;
+to change it: `cd frontend && npm install && npm run build` (or `npm run dev` for live reload).
 
 ## Deploy
 
-See [docs/DEPLOY_GUIDE.md](docs/DEPLOY_GUIDE.md). In AWS CloudShell:
+Step by step for beginners: [docs/DEPLOY_GUIDE.md](docs/DEPLOY_GUIDE.md). In AWS CloudShell:
 
 ```bash
-sam build && sam deploy --guided
+sam deploy --guided                       # first time; later just: sam deploy
 bash scripts/package_frontend.sh          # writes config.js, makes frontend.zip for Amplify
-bash scripts/make_admin.sh your_username
+bash scripts/make_admin.sh your_username  # make yourself a coordinator
 ```
 
 ## Project layout
 
 ```
 backend/
-  sardi/core.py          shared: tables, auth (roles from Cognito + Users table), routing, errors
-  sardi/parser.py        Bedrock parsing + keyword fallback
-  sardi/cases.py         create a case, find matching stock
-  public_api.py          Lambda: public stats
-  citizen_api.py         Lambda: /me profile, my reports
-  volunteer_api.py       Lambda: my stock, my deliveries
-  admin_api.py           Lambda: decide a report (tick/cross, split, one transaction), re-match, verify volunteers
-frontend/                React + Vite. src/components (Craft.jsx: snowfall, pinned notes, luggage-tag picker, split-flap board, rubber stamp, route line), src/pages (one per portal)
+  sardi/core.py          shared: tables, auth (roles from Cognito + Users table), routing, input checks (PIN, 10-digit phone)
+  sardi/parser.py        Bedrock reading (people, needs, amounts, area, PIN) + keyword fallback
+  sardi/cases.py         create a report, find stock, plan the split, words-vs-numbers checks
+  sardi/categories.py    the 7 categories and their units
+  sardi/proof.py         S3 upload tickets, view links, volunteer photos
+  public_api.py          Lambda: live numbers, Santa parade, Who's helping board
+  citizen_api.py         Lambda: /me profile, report, my reports, notifications
+  volunteer_api.py       Lambda: my stock, my trips (steps, live location)
+  admin_api.py           Lambda: proof check, decide a report (tick/cross, split, one transaction), volunteers
+frontend/                React + Vite. src/pages (one per portal), src/components (Craft.jsx: snowfall, pinned
+                         notes, luggage tags, split-flap board, stamp; Live.jsx: counter, Santas, Who's helping;
+                         PhotoCarousel.jsx; ReportForm.jsx; Tracker.jsx), src/assets/photos (home-page photos)
 frontend/dist/           ready-built site (upload to Amplify)
 template.yaml            AWS SAM: Cognito, 5 tables, S3 bucket, 4 Lambdas, HTTP API with JWT auth
 local/                   dev server with fake AWS (moto) and fake sign-in
-tests/                   pytest suite
+tests/                   pytest suite (48 tests)
 scripts/                 package frontend, make admin, smoke test
 ```
 
 ## Limits and next steps
 
-Matching scans Resources filtered by PIN (fine for a city; next: a GSI on PIN). Next: SMS alerts
-through SNS, a service worker for phone push notifications, Bedrock Guardrails on report text, map view for coordinators, CloudWatch alarms.
+Matching scans Resources filtered by PIN (fine for one city; next: a GSI on PIN). Next: SMS alerts
+through SNS, phone push notifications, Bedrock Guardrails on report text, a map view for coordinators,
+CloudWatch alarms, more cities.
 
 ## AI tools and credits
 
-Built with help from Claude (Anthropic) for planning and code. UI effects (snowfall, shiny text,
-count-up, spotlight cards) are our own implementations inspired by [React Bits](https://reactbits.dev).
-Santa figures and all illustrations are our own SVG. Weather and air quality: [Open-Meteo](https://open-meteo.com)
-(CC BY 4.0). Map links: OpenStreetMap / Google Maps (links only, no data copied).
-Libraries: React, React Router, amazon-cognito-identity-js, Vite, boto3, moto.
-Home page photos ("From the field"): stills from our own team's videos (Team Ek Prayas, Ek Muskan),
-used with permission; a car number plate is blurred.
+- **AI tools used to build it:** Claude Code (Anthropic's Claude) for planning, code, tests and docs.
+  Inside the app, Amazon Bedrock (Amazon Nova Lite) reads the reports.
+- UI effects (snowfall, split-flap counter, stamp, spotlight cards) are our own code, inspired by
+  [React Bits](https://reactbits.dev). Santa figures and all illustrations are our own SVG.
+- Weather and air quality: [Open-Meteo](https://open-meteo.com) (CC BY 4.0). Map links: OpenStreetMap / Google Maps (links only).
+- Home-page photos ("From the field"): stills from our own team's videos (Team Ek Prayas, Ek Muskan).
+- Libraries: React, React Router, amazon-cognito-identity-js, Vite, boto3, moto, pytest.
