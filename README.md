@@ -15,7 +15,7 @@ Built for **Winter Hacks 2026** (WeMakeDevs x AWS Builder Center). Jaipur only f
 
 - Live demo: **https://sardi-saathi.amplify.app** (AWS Amplify; backend in `ap-southeast-2` Sydney)
 - API (Amazon API Gateway): `https://pwuze71scf.execute-api.ap-southeast-2.amazonaws.com` (open `/public/stats` for live JSON)
-- Demo video: *(YouTube link coming)*
+- Demo video: **https://youtu.be/MC2jCeI09a4**
 
 ![Home page](docs/screenshot-home.png)
 
